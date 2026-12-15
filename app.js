@@ -4,7 +4,42 @@
   const el = id => document.getElementById(id);
   const main = document.querySelector("main");
   const addressPattern = /^epix1[023456789acdefghjklmnpqrstuvwxyz]{38}$/;
+  const minimumVersion = "0.7.1";
   let command, session, terminal, awaitingApproval = false;
+  let upgradeRequired = false;
+
+  function checkVersion(value) {
+    const version = typeof value === "string" ? value.trim().replace(/^v/i, "") : "";
+    const match = /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(version);
+    if (!match) return null;
+
+    const minimum = minimumVersion.split(".").map(Number);
+    const parts = match.slice(1, 4).map(Number);
+    const difference = parts.findIndex((part, index) => part !== minimum[index]);
+    // A prerelease of the minimum version still predates that release.
+    const older = difference < 0 ? Boolean(match[4]) : parts[difference] < minimum[difference];
+    return { version, older };
+  }
+
+  function showCompatibility(server, owned) {
+    const info = checkVersion(server?.version);
+    const popup = el("upgrade");
+    const hint = el("boot-hint");
+    const requirement = `EpixNet v${minimumVersion} or later`;
+    if (info?.older) {
+      hint.textContent = `Upgrade to ${requirement} to boot Linux.`;
+      el("installed-version").textContent = "v" + info.version;
+      el("required-version").textContent = "v" + minimumVersion;
+      if (!upgradeRequired) popup.showModal();
+      upgradeRequired = true;
+      return;
+    }
+    upgradeRequired = false;
+    if (popup.open) popup.close();
+    const notice = info ? "" : `Couldn’t verify the version. Linux.epix requires ${requirement}. `;
+    hint.textContent = notice + (owned ? "Bookmark this clone. " : "") +
+      "Boot Linux opens EpixNet’s approval prompt for EVX resources and wildcard network access.";
+  }
 
   function message(text = "") {
     el("message").textContent = text;
@@ -12,7 +47,7 @@
   }
 
   function controls() {
-    const busy = Boolean(awaitingApproval || session || !command);
+    const busy = Boolean(awaitingApproval || session || !command || upgradeRequired);
     el("boot").disabled = el("restart").disabled = busy;
     el("copy").disabled = !command;
     el("stop").hidden = el("remaining").hidden = el("keys").hidden = !session;
@@ -23,6 +58,7 @@
     main.classList.toggle("live", Boolean(session));
     if (!session) {
       let status = awaitingApproval ? "Review in EpixNet" : "Stopped";
+      if (upgradeRequired) status = "Update required";
       if (!command) status = "Offline";
       el("status").textContent = status;
     }
@@ -99,7 +135,7 @@
   }
 
   async function boot() {
-    if (!command || session || awaitingApproval) return;
+    if (!command || session || awaitingApproval || upgradeRequired) return;
     awaitingApproval = true;
     message();
     controls();
@@ -164,7 +200,9 @@
     button.setAttribute("aria-label", button.title);
     terminal?.focus();
   };
-  el("guide").onclick = () => document.querySelector("dialog").showModal();
+  el("guide").onclick = () => el("network-guide").showModal();
+  el("close-guide").onclick = () => el("network-guide").close();
+  el("close-upgrade").onclick = () => el("upgrade").close();
   let copiedTimer;
   el("copy").onclick = async () => {
     const address = el("address");
@@ -194,15 +232,17 @@
 
   connectXite(async cmd => {
     try {
-      const site = await cmd("siteInfo");
+      const [site, server] = await Promise.all([
+        cmd("siteInfo"),
+        cmd("serverInfo").catch(() => null)
+      ]);
       const address = site.content?.address || site.address;
       if (!addressPattern.test(address)) throw new Error("Missing EpixNet Xite address.");
       el("address").textContent = address;
       const owned = site.settings?.own === true && site.privatekey === true;
       el("label").textContent = owned ? "Your clone address" : "Xite address";
       el("headline").textContent = owned ? "Your Linux clone is ready" : "Linux in EVX";
-      el("boot-hint").textContent = (owned ? "Bookmark this clone. " : "") +
-        "Boot Linux opens EpixNet’s approval prompt for EVX resources and wildcard network access.";
+      showCompatibility(server, owned);
       command = cmd;
       controls();
       message();

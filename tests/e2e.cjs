@@ -15,6 +15,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { once } = require("node:events");
 
 const server = resolve(process.env.EPIX_SERVER || join(__dirname, "../../EpixNet/target/debug/epix-server"));
+const expectUpgrade = process.env.EPIX_EXPECT_UPGRADE === "1";
 const dist = resolve(__dirname, "../dist");
 if (!process.argv[2]) throw new Error("Supply the signed starter ZIP path");
 // The argument selects an existing build. Only regular, address-named
@@ -88,7 +89,7 @@ async function start(name, bundles) {
   page.on("pageerror", err => console.error("Browser error", err.message));
   await page.goto(url);
   const frame = page.frameLocator("iframe").first();
-  await frame.locator("#boot:enabled").waitFor();
+  await frame.locator(expectUpgrade ? "#upgrade[open]" : "#boot:enabled").waitFor();
   console.log(name, "ready", ui, edx);
   return { page, frame, profile, ui, edx };
 }
@@ -188,6 +189,18 @@ async function isolatedServices(node, host) {
 
 async function run() {
   browser = await chromium.launch();
+  if (expectUpgrade) {
+    const client = await start("client", [bundle]);
+    const popup = client.frame.getByRole("dialog", { name: "EpixNet update required" });
+    assert.match(await popup.innerText(), /Upgrade to v0\.7\.1 or later/);
+    await shot(client, "upgrade");
+    await popup.getByRole("button", { name: "Close" }).click();
+    assert.ok(await popup.isHidden());
+    assert.ok(await client.frame.locator("#boot").isDisabled());
+    assert.match(await client.frame.locator("#boot-hint").innerText(), /EpixNet v0\.7\.1/);
+    console.log("PASS. An older EpixNet node shows the upgrade prompt and keeps Linux stopped.");
+    return;
+  }
   if (process.env.EPIX_PING_HOST) {
     const host = process.env.EPIX_PING_HOST;
     assert.match(host, /^[a-zA-Z0-9.:-]+$/);

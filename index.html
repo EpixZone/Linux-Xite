@@ -76,8 +76,15 @@
     <output id="copied"></output>
   </footer>
 
-  <dialog aria-labelledby="guide-title">
-    <form method="dialog"><button aria-label="Close network guide">×</button></form>
+  <dialog id="upgrade" aria-labelledby="upgrade-title" aria-describedby="upgrade-text">
+    <h2 id="upgrade-title">EpixNet update required</h2>
+    <p id="upgrade-text">Linux.epix won’t run on EpixNet <strong id="installed-version"></strong>.
+      Upgrade to <strong id="required-version"></strong> or later, then reopen this Xite.</p>
+    <button type="button" id="close-upgrade">Close</button>
+  </dialog>
+
+  <dialog id="network-guide" aria-labelledby="guide-title">
+    <button type="button" id="close-guide" aria-label="Close network guide">×</button>
     <h2 id="guide-title">Network guide</h2>
     <h3>Ping another Xite</h3>
     <ol>

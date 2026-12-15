@@ -84,14 +84,14 @@ main.expanded { position: fixed; inset: 0; z-index: 2; border: none; border-radi
 #welcome img { margin-bottom: 14px; max-width: 100%; object-fit: contain; }
 h2 { letter-spacing: -.04em; font-size: clamp(28px, 3vw, 36px); font-weight: 650; }
 #welcome p { color: var(--dim); margin: 9px auto 26px; line-height: 1.65; }
-#boot {
+#boot, #upgrade button {
   color: #092316;
   background: var(--mint);
   padding: 12px 24px;
   font-size: 15px;
   font-weight: 700;
 }
-#boot:hover:enabled { background: #a0fbc8; }
+#boot:hover:enabled, #upgrade button:hover { background: #a0fbc8; }
 #welcome small { max-width: 38ch; margin-top: 16px; color: #97a6a1; }
 #terminal { position: relative; min-height: 128px; overflow: hidden; cursor: text; }
 #terminal .xterm { position: absolute; inset: 0; padding: 16px 10px 12px 20px; }
@@ -127,7 +127,11 @@ dialog {
   max-width: min(480px, 94vw);
 }
 dialog::backdrop { background: #020608bb; }
-dialog button { float: right; font-size: 24px; padding: 0 9px; }
+#network-guide button { float: right; font-size: 24px; padding: 0 9px; }
+#upgrade { max-width: min(415px, 92vw); }
+#upgrade p { margin: 12px 0 24px; line-height: 1.6; overflow-wrap: anywhere; }
+#upgrade strong { color: var(--ink); }
+#upgrade button { margin-left: auto; padding: 9px 20px; }
 dialog h2 { font-size: 24px; }
 dialog ol { padding-left: 20px; }
 dialog li { margin: 9px 0; }

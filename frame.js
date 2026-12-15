@@ -57,7 +57,7 @@ function connectXite(open, close) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error("EpixNet did not respond. Reload the Xite before retrying."));
-      }, cmd === "evxTerminal" ? 15000 : 300000);
+      }, cmd === "evxTerminal" || cmd === "serverInfo" ? 15000 : 300000);
       pending.set(id, result => {
         clearTimeout(timer);
         if (result?.error) reject(new Error(result.error));

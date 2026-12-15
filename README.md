@@ -6,7 +6,13 @@ with 32 MiB of guest RAM. The shell has root access inside this machine.
 
 ## Start from EpixNet
 
-1. Open the signed Linux.epix starter in an updated Epix Browser. Once
+Linux.epix requires [EpixNet v0.7.1](https://github.com/EpixZone/EpixNet/releases/tag/v0.7.1)
+or later. On older versions, an [upgrade prompt](docs/upgrade.png) shows
+your installed version and disables boot. Reopen the Xite after upgrading.
+If the node can't report a version, Linux.epix shows the requirement
+below the boot button and lets you try starting the session.
+
+1. Open the signed Linux.epix starter in Epix Browser. Once
    it connects, choose **Boot Linux**. EpixNet opens the
    [approval prompt](docs/approval.png) in the upper right.
 2. Review the resource limits and wildcard network access. At the bottom
@@ -30,8 +36,8 @@ uses a separate profile for local development.
 
 ## Build and run from source
 
-Use a Linux desktop with the [interactive EVX changes in EpixNet PR #850](https://github.com/EpixZone/EpixNet/pull/850).
-Older nodes lack the terminal, signed image reads or networking capabilities.
+Use a Linux desktop with EpixNet v0.7.1 or later. If building from source,
+check that `epix-server --version` reports a compatible version.
 Keep the EpixNet checkout next to this project. Use the matching
 `epix-server` and `evx-worker` binaries from the same build.
 
@@ -197,6 +203,13 @@ responds to ICMP. Set `EPIX_HTTPS_TEST=1` to also fetch
 
 ```sh
 EPIX_PING_HOST=one.one.one.one node tests/e2e.cjs "$bundle"
+```
+
+To check the upgrade prompt against an older node, use the same signed
+bundle with the v0.7.0 server.
+
+```sh
+EPIX_SERVER=/path/to/v0.7.0/epix-server EPIX_EXPECT_UPGRADE=1 node tests/e2e.cjs "$bundle"
 ```
 
 Set `EPIX_SERVER` to test another server binary. Set `EVIDENCE` to a
