@@ -1,0 +1,141 @@
+# Linux.epix
+
+Boot a disposable RISC-V Linux machine in an EpixNet Xite. The terminal
+connects to the guest's serial port. Linux 6.1.14 runs BusyBox 1.36.0
+with 32 MiB of guest RAM. The shell has root access inside this machine.
+
+## Build and run
+
+Use a Linux desktop with the [interactive EVX changes in EpixNet PR #850](https://github.com/EpixZone/EpixNet/pull/850).
+Older nodes lack the terminal, signed image reads and ping capabilities.
+Keep the EpixNet checkout next to this project. Use the matching
+`epix-server` and `evx-worker` binaries from the same build.
+
+You need the Rust toolchain for EpixNet, Node.js 20 or newer, npm,
+Python 3.10+, Make, Clang and LLD with wasm32 and riscv32 targets.
+See the [guest build notes](guest/README.md) for LLVM setup, pinned
+inputs and source notices.
+
+Run these commands from the Xite directory. If the server and worker
+are already built, start at `npm ci`.
+
+```sh
+(
+  cd ../EpixNet
+  CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p epix-server -p evx-worker \
+    --no-default-features \
+    --features epix-server/desktop,epix-server/evx,epix-server/inbound-seeding,epix-server/local-discovery
+)
+npm ci
+npm run build -- --server ../EpixNet/target/debug/epix-server
+./scripts/start.sh
+```
+
+Each build signs a fresh starter, imports it into an independent profile
+and verifies it. The build discards its temporary signing key. To keep
+the key, append `--data-dir /path/to/new-profile` to the build command.
+Use a new private directory outside this project. The ZIP contains
+only public files. Linux.epix is the Xite title.
+
+If you have a signed starter and matching binaries, skip the build and
+pass its path to `./scripts/start.sh dist/ADDRESS.zip`. Without a path
+the launcher selects the only signed starter in `dist/`. If there are
+several, choose one explicitly.
+
+The launcher uses a separate profile at `$XDG_DATA_HOME/linux-epix`
+or `~/.local/share/linux-epix`. Keep this directory safe if you create
+a clone. It holds your clone's signing key. Set `LINUX_EPIX_PROFILE`
+for another profile or `LINUX_EPIX_PORT` to change the local UI port
+from 42232. The node uses normal peer discovery and seeding settings.
+Press Ctrl+C in the launcher window to shut down the node.
+
+## Use the terminal
+
+1. Open the printed URL on the same computer. Choose **Boot Linux**.
+2. Review the terminal, wildcard ping and session limits in the node's
+   approval dialog. **Allow once** covers this session. **Enable and start**
+   saves permission for that publisher. **Deny** leaves Linux stopped.
+3. Click the terminal and try the commands below. Press Ctrl+C to interrupt
+   a command. Use **Stop** or `poweroff` to finish.
+
+```sh
+uname -a
+echo linux > /tmp/test
+cat /tmp/test | tr a-z A-Z
+ping -c 2 127.0.0.1
+ping ::1
+ping one.one.one.one
+```
+
+Use `poweroff` for a normal guest exit. **Stop** interrupts the worker,
+which EVX records in run history as an execution revocation. The saved
+grant, if any, remains available.
+
+The Xite can read and send terminal text. Keep secrets out of the shell.
+EVX does not store a transcript in run history. Files disappear on shutdown.
+A session lasts up to five minutes, with 60 CPU seconds, 64 MiB Wasm
+memory, 512 MiB worker memory, 300 billion fuel units and 16,000 host
+calls of up to five seconds each. An earlier resource limit can stop it.
+A disconnected page stops the worker after about 15 seconds.
+
+See the [approval prompt](docs/approval.png) and [running terminal](docs/terminal.png).
+
+## Ping a clone
+
+On another node, choose **Clone Xite**, confirm **Create xite**, then
+boot the clone and approve ping. Leave the Xite serving and the guest
+running. Copy its full `epix1…` address below the terminal. On the first
+node type `ping -c 2 ` followed by that address and press Enter.
+
+The caller needs a route to the owner. EpixNet checks known peers and
+can look for peers using Epix trackers and the DHT. Discovery can disclose
+the target address to those services. The serving node signs a fresh
+challenge with its clone key. The guest only receives the elapsed time or
+an error. Peers who cached the clone cannot answer for its owner. Stopping
+the session or revoking EVX disables replies. Ping never shares a shell.
+
+`ping [-c 1-4] HOST` defaults to one echo. Wildcard access allows echo
+to public hosts, the exact loopback literals above and EpixNet addresses.
+The broker limits each session to an initial eight requests, then one per
+second. It blocks private LAN targets and gives the guest no general
+socket access. Public DNS and ICMP can reveal your IP. They require a
+direct route and OS support for unprivileged ping sockets. The node's
+proxy or offline settings can disable direct ping. Some hosts drop echo.
+
+## Tests
+
+After building the starter, install Chromium and make sure the `zip`
+command is available.
+
+```sh
+npx playwright install chromium
+npm test
+make -C guest test
+```
+
+The following Linux test uses two disposable nodes, Chromium and real
+EVX workers. It creates a clone through the UI and supplies a known
+loopback peer for encrypted EDX. It checks consent, shell I/O, IPv4,
+IPv6, clone replies, LAN refusal, Ctrl+C, revocation and a fresh boot.
+The ping group change is confined to the temporary network namespace.
+Run this on a host that allows unprivileged user and network namespaces.
+
+```sh
+set -- dist/epix1*.zip
+bundle="$1"  # Or use the exact ZIP path printed by the build.
+unshare -Urn bash -ec '
+  ip link set lo up
+  echo "0 0" > /proc/sys/net/ipv4/ping_group_range
+  node tests/e2e.cjs "$1"
+' bash "$bundle"
+```
+
+For the separate public echo test, use a host that responds to ICMP.
+
+```sh
+EPIX_PING_HOST=one.one.one.one node tests/e2e.cjs "$bundle"
+```
+
+Set `EPIX_SERVER` to test another server binary. Set `EVIDENCE` to a
+directory to save browser screenshots. The test removes its profiles
+when it exits.

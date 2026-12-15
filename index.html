@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Linux.epix</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/xterm.js" defer></script>
+  <script src="vendor/addon-fit.js" defer></script>
+  <script src="frame.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1><img src="icon.svg" width="34" height="34" alt="">Linux<span>.epix</span></h1>
+    <nav aria-label="Xite actions">
+      <button id="guide" aria-haspopup="dialog" aria-label="Ping guide" title="Ping guide">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.4 2.4c-1.2.7-1.6 1.2-1.6 2.1m0 3v.1"/></svg>
+        <span>Ping guide</span>
+      </button>
+      <button id="clone" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V6q0-2 2-2h9"/></svg>
+        Clone<span class="wide">&nbsp;Xite</span>
+      </button>
+    </nav>
+  </header>
+
+  <main aria-label="Linux virtual machine">
+    <div class="bar">
+      <div class="caption">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m10-1h8"/></svg>
+        Terminal <span class="mono wide">/dev/ttyS0</span>
+      </div>
+      <div class="tools">
+        <span id="status" role="status">Connecting</span>
+        <time id="remaining" title="Time left in this session" hidden></time>
+        <button id="stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></svg>Stop</button>
+        <button id="restart" hidden>Boot again</button>
+        <button id="expand" aria-label="Expand terminal" aria-pressed="false" title="Expand terminal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <section id="welcome" aria-labelledby="headline">
+      <img src="penguin.svg" alt="" width="258" height="138">
+      <h2 id="headline">Linux in EVX</h2>
+      <p>Boot a BusyBox shell for up to 5 minutes.<br>Files disappear when the session ends.</p>
+      <button id="boot" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8z" fill="currentColor"/></svg>
+        <span>Boot Linux</span>
+      </button>
+      <small>Review EVX resources and wildcard ping access before boot.</small>
+    </section>
+    <div id="terminal" hidden></div>
+    <div id="keys" aria-label="Terminal shortcuts" hidden>
+      <button data-key="cancel">Ctrl C</button>
+      <button data-key="escape">Esc</button>
+      <button data-key="tab">Tab</button>
+      <button data-key="up" aria-label="Up arrow">↑</button>
+      <button data-key="down" aria-label="Down arrow">↓</button>
+      <button data-key="left" aria-label="Left arrow">←</button>
+      <button data-key="right" aria-label="Right arrow">→</button>
+    </div>
+    <p id="message" role="status" hidden></p>
+    <div class="specs mono">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 5V2m6 3V2M9 22v-3m6 3v-3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
+      RISC-V 32 <span></span> 32 MiB RAM <span></span> EVX
+    </div>
+  </main>
+
+  <footer>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10.5 8 6 15m7.5-7 4.5 7M8 18h8"/></svg>
+    <span id="label">Xite address</span>
+    <button id="copy" title="Copy Xite address" aria-label="Copy Xite address" disabled>
+      <span id="address" class="mono">Waiting for EpixNet</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V6q0-2 2-2h9"/></svg>
+    </button>
+    <span id="copied" role="status"></span>
+  </footer>
+
+  <dialog aria-labelledby="guide-title">
+    <form method="dialog"><button aria-label="Close ping guide">×</button></form>
+    <h2 id="guide-title">Ping another Xite</h2>
+    <ol>
+      <li>On the other node, open Linux.epix and choose <b>Clone Xite</b> to get a unique address.</li>
+      <li>Boot Linux in the clone, approve ping access and keep its session running. Copy the address below its terminal.</li>
+      <li>In this shell, type <code>ping</code>, a space and the other Xite’s address, then press Enter.</li>
+    </ol>
+    <pre>ping epix1…</pre>
+    <p>EpixNet checks known peers and tries to discover the clone. Its node signs a reply while the session is running. Ping gives no access to its shell.</p>
+    <h3>Internet ping</h3>
+    <p>Use a public host name or IP address. Add <code>-c</code> for up to four requests.</p>
+    <pre>ping -c 2 example.org</pre>
+  </dialog>
+</body>
+</html>

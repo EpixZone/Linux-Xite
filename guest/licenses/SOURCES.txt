@@ -1,0 +1,35 @@
+Linux.epix guest sources and notices
+
+This Xite bundles a RISC-V emulator, Linux kernel and BusyBox userspace.
+The source of the EVX adapter, ping utility, image modifications and build
+scripts is under guest/. The Makefile builds the signed guest payloads.
+See guest/README.md for details.
+
+The emulator header and default device tree are from Charles Lohr's
+mini-rv32ima project under the MIT license in mini-rv32ima.txt.
+https://github.com/cnlohr/mini-rv32ima/tree/84858f58cb41899705e2ff2d6ee3b2d5c0795bfe/mini-rv32ima
+
+The upstream Linux demo image is linux-6.1.14-rv32nommu-cnl-1.zip.
+Its repository license is in mini-rv32ima-images.txt. The components
+retain their separate licenses.
+https://github.com/cnlohr/mini-rv32ima-images/tree/7da8c6e486b7d510426b5c2283cd338abcf04eb7/images
+
+Linux 6.1.14 and BusyBox 1.36.0 are distributed under GPL version 2.
+See GPL-2 and the additional BusyBox bzip2 notice in bzip2.txt.
+https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.14.tar.xz
+https://sources.buildroot.net/busybox/busybox-1.36.0.tar.bz2
+
+The Buildroot toolchain uses uClibc-ng 1.0.42 under LGPL version 2.1 or
+later. See LGPL-2.1.
+https://downloads.uclibc-ng.org/releases/1.0.42/uClibc-ng-1.0.42.tar.xz
+
+The image's Linux build string identifies the Buildroot fork and revision
+below. The project's original toolchain target, kernel configuration and
+BusyBox configuration are in the second repository. For rebuilding or
+relinking upstream components, check out these revisions, put the Buildroot
+tree in the mini-rv32ima buildroot/ directory, then run make toolchain there
+from the mini-rv32ima project root. This builds upstream components from
+source. The reproducible Xite image step uses the checksum-pinned upstream
+binary because timestamps and archive layout differ between builds.
+https://github.com/cnlohr/buildroot/tree/f6c5488ad2e8e83e69b29dd573edaeea90a640c2
+https://github.com/cnlohr/mini-rv32ima/tree/71a015eaa05f71ac57f8e29c76dbfa6514f52301
