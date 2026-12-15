@@ -8,13 +8,29 @@ function connectXite(open, close) {
     return;
   }
 
+  // Isolated Xite files can be served on an epix-ADDRESS.localhost
+  // subdomain. The wrapper stays on the original loopback host and port.
+  const origins = new Set([location.origin]);
+  if (/^epix-epix1[a-z0-9]{38}\.localhost$/.test(location.hostname)) {
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      const wrapper = new URL(location.href);
+      wrapper.hostname = host;
+      origins.add(wrapper.origin);
+    }
+  }
+  const ancestor = location.ancestorOrigins?.[0];
+  let target = origins.has(ancestor) ? ancestor : null;
   const pending = new Map();
   let sequence = 0;
   let online = false;
   function send(message) {
     if (sequence >= 999999) throw new Error("Reload the Xite to continue.");
     const id = ++sequence;
-    parent.postMessage({ ...message, id, wrapper_nonce: nonce }, "*");
+    const payload = { ...message, id, wrapper_nonce: nonce };
+    // Without ancestorOrigins only the initial handshake needs to try
+    // multiple origins. The first reply pins all subsequent exchanges.
+    if (target) parent.postMessage(payload, target);
+    else for (const origin of origins) parent.postMessage(payload, origin);
     return id;
   }
 
@@ -34,8 +50,10 @@ function connectXite(open, close) {
     });
   }
 
-  addEventListener("message", ({ source, data }) => {
-    if (source !== parent || !data) return;
+  addEventListener("message", ({ source, origin, data }) => {
+    if (source !== parent || !data || !origins.has(origin)) return;
+    if (target && origin !== target) return;
+    target = origin;
     switch (data.cmd) {
       case "response":
         pending.get(data.to)?.(data.result);

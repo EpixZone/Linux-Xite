@@ -7,7 +7,12 @@ server=${EPIX_SERVER:-"$root/../EpixNet/target/debug/epix-server"}
 profile=${LINUX_EPIX_PROFILE:-"${XDG_DATA_HOME:-$HOME/.local/share}/linux-epix"}
 if (( $# == 0 )); then
   shopt -s nullglob
-  built=("$root"/dist/epix1*.zip)
+  built=()
+  for file in "$root"/dist/epix1*.zip; do
+    if [[ -f "$file" && ! -L "$file" ]]; then
+      built+=("$file")
+    fi
+  done
   case ${#built[@]} in
     0) echo "No signed starter found. Run npm ci and npm run build -- --server $server first." >&2; exit 1 ;;
     1) bundle=${built[0]} ;;

@@ -35,7 +35,7 @@ button {
   padding: 9px 12px;
   cursor: pointer;
 }
-button:hover:enabled { background: #ffffff0a; color: white; }
+button:hover:enabled { background: #242c2e; color: white; }
 button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 button:disabled { opacity: .55; cursor: default; }
 header, .bar { justify-content: space-between; }

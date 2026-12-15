@@ -12,6 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CHUNK = 1024 * 1024
+MANIFEST = "content.json"
 
 
 def read(relative):
@@ -39,11 +40,11 @@ def public_files():
     if not notices.is_dir() or not any(notices.iterdir()):
         raise ValueError("Missing guest license notices")
     for notice in notices.iterdir():
-        if notice.name.startswith(".") or notice.name == "content.json":
+        if notice.name.startswith(".") or notice.name == MANIFEST:
             raise ValueError(f"Unexpected guest license file: {notice}")
         files[f"licenses/guest/{notice.name}"] = read(notice.relative_to(ROOT))
 
-    manifest = json.loads(read("content.json"))
+    manifest = json.loads(read(MANIFEST))
     program = manifest["evx"]["programs"]["linux"]
     wasm = read("guest/build/linux.wasm")
     image = read("guest/build/Image")
@@ -78,12 +79,12 @@ def build(server, author, output, work):
         raise RuntimeError("siteCreate did not return a Xite address")
     address = match.group(1)
     xite = author / "data" / address
-    content = xite / "content.json"
+    content = xite / MANIFEST
     generated = json.loads(content.read_bytes())
     if generated["address"] != address:
         raise RuntimeError("Unexpected address in the generated manifest")
     manifest.update(address=address, address_index=generated["address_index"],
-                    inner_path="content.json", signs={})
+                    inner_path=MANIFEST, signs={})
     content.write_text(json.dumps(manifest), encoding="utf-8")
     for name, data in files.items():
         path = xite / name
@@ -95,7 +96,7 @@ def build(server, author, output, work):
     if signed.get("evx") != manifest["evx"] or set(signed["files"]) != files.keys():
         raise RuntimeError("Unexpected signed files or EVX declaration")
 
-    files["content.json"] = content.read_bytes()
+    files[MANIFEST] = content.read_bytes()
     archive = work / f"{address}.zip"
     with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as bundle:
         for name, data in sorted(files.items()):

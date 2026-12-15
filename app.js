@@ -23,7 +23,9 @@
     el("restart").hidden = !terminal || Boolean(session);
     main.classList.toggle("live", Boolean(session));
     if (!session) {
-      el("status").textContent = !command ? "Offline" : awaitingApproval ? "Review in EpixNet" : "Stopped";
+      let status = awaitingApproval ? "Review in EpixNet" : "Stopped";
+      if (!command) status = "Offline";
+      el("status").textContent = status;
     }
   }
 
@@ -119,7 +121,7 @@
       session.clock = setInterval(tick, 1000);
       el("status").textContent = "Booting";
       openTerminal();
-      poll(session);
+      void poll(session);
     } catch (error) {
       if (session) await stop();
       message(error.message);
@@ -189,10 +191,8 @@
       // The wrapper may not delegate clipboard-write to an isolated frame.
       const selection = getSelection();
       selection.selectAllChildren(address);
-      copied = document.execCommand("copy");
-      if (copied) selection.removeAllRanges();
     }
-    el("copied").textContent = copied ? "Copied" : "Selected";
+    el("copied").textContent = copied ? "Copied" : "Selected for copying";
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => { el("copied").textContent = ""; }, 2200);
   };

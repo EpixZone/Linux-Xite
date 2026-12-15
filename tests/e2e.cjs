@@ -7,16 +7,25 @@ const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
-const { tmpdir } = require("node:os");
+const { homedir } = require("node:os");
 const { join, resolve, basename } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { once } = require("node:events");
 
 const server = resolve(process.env.EPIX_SERVER || join(__dirname, "../../EpixNet/target/debug/epix-server"));
-if (!process.argv[2]) throw Error("Supply the signed starter ZIP path");
-const bundle = resolve(process.argv[2]);
-const starter = basename(bundle, ".zip");
-const root = fs.mkdtempSync(join(tmpdir(), "linux-evx-"));
+const dist = resolve(__dirname, "../dist");
+if (!process.argv[2]) throw new Error("Supply the signed starter ZIP path");
+// The argument selects an existing build. Only regular, address-named
+// files from this project's output directory may reach the node CLI.
+const requested = resolve(process.argv[2]);
+const selected = fs.readdirSync(dist, { withFileTypes: true }).find(entry =>
+  entry.isFile() && /^epix1[a-z0-9]{38}\.zip$/.test(entry.name) &&
+  join(dist, entry.name) === requested
+);
+if (!selected) throw new Error("Select a signed epix1 ZIP from dist/");
+const bundle = join(dist, selected.name);
+const starter = basename(selected.name, ".zip");
+const root = fs.mkdtempSync(join(homedir(), ".linux-evx-"));
 const children = [];
 let browser;
 
@@ -39,7 +48,7 @@ function admin(node, address, name, params = {}) {
 async function start(name, bundles) {
   const profile = join(root, name);
   const [ui, edx] = await Promise.all([port(), port()]);
-  fs.mkdirSync(join(profile, "private"), { recursive: true });
+  fs.mkdirSync(join(profile, "private"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(join(profile, "private/config.json"), JSON.stringify({
     fileserver_port: process.env.EPIX_PING_HOST ? 0 : edx, trackers: "no-trackers", xid_lc_enabled: false,
     local_discovery: false, i2p: "disable", offline: false, open_browser: false
@@ -48,7 +57,7 @@ async function start(name, bundles) {
     assert.match(cli(profile, "importBundle", file), /Imported epix1/);
     cli(profile, "siteVerify", basename(file, ".zip"));
   }
-  const log = fs.openSync(join(root, name + ".log"), "w");
+  const log = fs.openSync(join(root, name + ".log"), "wx", 0o600);
   const child = spawn(server, ["--data-dir", profile, starter], {
     env: { ...process.env, EPIX_HEADLESS: "1", EPIX_TOR: "disable", EPIX_UI_ADDR: "127.0.0.1:" + ui },
     stdio: ["ignore", log, log],
@@ -57,7 +66,7 @@ async function start(name, bundles) {
   fs.closeSync(log);
   const url = "http://127.0.0.1:" + ui + "/" + starter + "/";
   for (let n = 0; n < 150; n++) {
-    if (child.exitCode !== null) throw Error(name + " did not start");
+    if (child.exitCode !== null) throw new Error(name + " did not start");
     if (fs.existsSync(join(profile, "admin.sock")) && await fetch(url).then(r => r.ok || r.status === 403).catch(() => false)) break;
     await delay(200);
   }
@@ -143,7 +152,7 @@ async function run() {
   assert.notEqual(clone, starter);
   console.log("Created clone", clone);
   const publicZip = join(root, clone + ".zip");
-  execFileSync("zip", ["-qr", publicZip, clone], { cwd: join(owner.profile, "data") });
+  execFileSync("/usr/bin/zip", ["-qr", publicZip, clone], { cwd: join(owner.profile, "data") });
   const client = await start("client", [bundle, publicZip]);
   admin(client, clone, "peerAdd", { peer: "127.0.0.1:" + owner.edx });
   await boot(client, "deny");
@@ -152,7 +161,7 @@ async function run() {
   await boot(client, "once");
   assert.equal(admin(client, starter, "evxStatus").grant, null);
   await command(client, "uname -a", /Linux linux 6.1.14/);
-  await command(client, "echo linux > /tmp/test && cat /tmp/test | tr a-z A-Z", /^LINUX$/);
+  await command(client, "echo linux > /root/evx-test && cat /root/evx-test | tr a-z A-Z", /^LINUX$/);
   await command(client, "ping -c 2 127.0.0.1", /2 transmitted, 2 received/);
   await command(client, "ping ::1", /reply from ::1/);
   await command(client, "ping -c 2 " + clone, new RegExp("reply from " + clone + ": seq=2"));
@@ -168,13 +177,13 @@ async function run() {
   await client.frame.locator("#restart").waitFor();
   assert.equal(admin(client, starter, "evxStatus").running, false);
   await boot(client, "once");
-  await command(client, "ls /tmp/test", /No such file|not found/);
+  await command(client, "ls /root/evx-test", /No such file|not found/);
   await command(client, "poweroff", /poweroff/);
   await client.frame.locator("#restart").waitFor();
   const status = admin(client, starter, "evxStatus");
   assert.equal(status.running, false);
   assert.equal(status.runs[0].status, "ok");
-  assert.ok(!JSON.stringify(status).includes("/tmp/test"));
+  assert.ok(!JSON.stringify(status).includes("/root/evx-test"));
   console.log("PASS. Denial, consent, clone, shell, ICMP, EDX, revocation, stop, reboot, poweroff.");
 }
 
