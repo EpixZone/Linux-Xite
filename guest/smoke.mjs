@@ -42,6 +42,68 @@ let idle = 0
 let queued = false
 let interrupted = false
 
+function terminalExchange(req) {
+  assert.match(req.output, /^(?:[a-f0-9]{2}){0,3000}$/)
+  assert.ok(req.wait_ms >= 0 && req.wait_ms <= 250)
+  if (req.wait_ms) idle++
+  output += Buffer.from(req.output, 'hex').toString('ascii')
+  // Queue the first command during UART setup to exercise typeahead.
+  let input = ''
+  if (!queued) {
+    input = 'uname -m\r'
+    queued = true
+  }
+  if (req.wait_ms && !interrupted && output.includes('sleep 10 && echo complete')) {
+    input = '\x03'
+    interrupted = true
+  }
+  if (req.output && output.endsWith('root@linux:~# ') &&
+      output.includes('\r\nriscv32\r\n') && commands.length) {
+    input = commands.shift() + '\r'
+  }
+  return { input: Buffer.from(input).toString('hex'), ok: true }
+}
+
+function socketExchange(req) {
+  const udp = req.op === 'network.udp'
+  const handle = udp ? 2 : 1
+  if (req.action === 'open') {
+    assert.equal(req.host, 'example.org')
+    assert.equal(req.port, udp ? 4321 : 1234)
+    return { ok: true, handle }
+  }
+  assert.equal(req.handle, handle)
+  if (req.action === 'close') return { ok: true, bytes: 0 }
+  if (req.action === 'send') {
+    if (req.data_b64 === b64('fail')) return { ok: false, error: 'send denied' }
+    assert.equal(req.data_b64, b64(udp ? 'ping' : 'hi there'))
+    return { ok: true, bytes: udp ? 4 : 8 }
+  }
+  assert.equal(req.action, 'receive')
+  assert.equal(req.wait_ms, 2000)
+  const text = udp ? 'UDP datagram' : 'TCP response'
+  return { ok: true, bytes: text.length, data_b64: b64(text), eof: false }
+}
+
+function peerExchange(req) {
+  if (req.action === 'request') {
+    assert.equal(req.address, clone)
+    assert.equal(req.data_b64, b64('hello peer'))
+    return { ok: true, data_b64: b64('peer reply'), bytes: 10 }
+  }
+  if (req.action === 'receive') {
+    assert.equal(req.wait_ms, 1000)
+    assert.ok(output.includes('Waiting for one EpixNet message'), 'listener must announce readiness before waiting')
+    if (listening) return { ok: true, id: 123, address: clone, data_b64: incoming }
+    listening = true
+    return { ok: false, error: 'no message' }
+  }
+  assert.equal(req.action, 'reply')
+  assert.equal(req.id, 123)
+  assert.equal(req.data_b64, incoming)
+  return { ok: true, bytes: Buffer.from(incoming, 'base64').length }
+}
+
 function exchange(req) {
   assert.ok(++calls < 2000, 'unexpected busy loop')
   if (req.action) actions.push(req.op + '.' + req.action)
@@ -52,72 +114,22 @@ function exchange(req) {
       offset += chunk.length
       return { ok: true, data_b64: chunk.toString('base64'), bytes: chunk.length }
     }
-    case 'terminal.io': {
-      assert.match(req.output, /^(?:[a-f0-9]{2}){0,3000}$/)
-      assert.ok(req.wait_ms >= 0 && req.wait_ms <= 250)
-      if (req.wait_ms) idle++
-      output += Buffer.from(req.output, 'hex').toString('ascii')
-      // Queue the first command during UART setup to exercise typeahead.
-      let input = ''
-      if (!queued) {
-        input = 'uname -m\r'
-        queued = true
-      }
-      if (req.wait_ms && !interrupted && output.includes('sleep 10 && echo complete')) {
-        input = '\x03'
-        interrupted = true
-      }
-      if (req.output && output.endsWith('root@linux:~# ') &&
-          output.includes('\r\nriscv32\r\n') && commands.length) {
-        input = commands.shift() + '\r'
-      }
-      return { input: Buffer.from(input).toString('hex'), ok: true }
-    }
+    case 'terminal.io':
+      return terminalExchange(req)
     case 'network.ping':
       probes.push(req.host)
       if (req.host === 'denied.example') return { error: 'network denied', ok: false }
       return { micros: 12345, ok: true }
     case 'network.tcp':
-    case 'network.udp': {
-      const udp = req.op === 'network.udp'
-      const handle = udp ? 2 : 1
-      if (req.action === 'open') {
-        assert.equal(req.host, 'example.org')
-        assert.equal(req.port, udp ? 4321 : 1234)
-        return { ok: true, handle }
-      }
-      assert.equal(req.handle, handle)
-      if (req.action === 'close') return { ok: true, bytes: 0 }
-      if (req.action === 'send') {
-        if (req.data_b64 === b64('fail')) return { ok: false, error: 'send denied' }
-        assert.equal(req.data_b64, b64(udp ? 'ping' : 'hi there'))
-        return { ok: true, bytes: udp ? 4 : 8 }
-      }
-      assert.equal(req.wait_ms, 2000)
-      const text = udp ? 'UDP datagram' : 'TCP response'
-      return { ok: true, bytes: text.length, data_b64: b64(text), eof: false }
-    }
+    case 'network.udp':
+      return socketExchange(req)
     case 'network.http':
       assert.equal(req.url, 'https://example.org/page?foo=bar')
       assert.equal(req.method, 'GET')
       assert.equal(req.data_b64, '')
       return { ok: true, status: 200, data_b64: b64('x'.repeat(2796) + 'body'), truncated: true }
     case 'epix.connect':
-      if (req.action === 'request') {
-        assert.equal(req.address, clone)
-        assert.equal(req.data_b64, b64('hello peer'))
-        return { ok: true, data_b64: b64('peer reply'), bytes: 10 }
-      }
-      if (req.action === 'receive') {
-        assert.equal(req.wait_ms, 1000)
-        assert.ok(output.includes('Waiting for one EpixNet message'), 'listener must announce readiness before waiting')
-        if (listening) return { ok: true, id: 123, address: clone, data_b64: incoming }
-        listening = true
-        return { ok: false, error: 'no message' }
-      }
-      assert.equal(req.id, 123)
-      assert.equal(req.data_b64, incoming)
-      return { ok: true, bytes: Buffer.from(incoming, 'base64').length }
+      return peerExchange(req)
     default:
       assert.fail('Unexpected operation ' + req.op)
   }

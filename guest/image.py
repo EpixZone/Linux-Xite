@@ -42,6 +42,18 @@ def flat(code):
     return header + code
 
 
+def read_entry(image, pos):
+    if image[pos:pos + 6] != b"070701":
+        raise ValueError("Expected an uncompressed newc archive")
+    fields = [int(image[pos + i:pos + i + 8], 16) for i in range(6, 110, 8)]
+    pos += 110
+    name = bytes(image[pos:pos + fields[11] - 1])
+    pos = (pos + fields[11] + 3) & ~3
+    data = image[pos:pos + fields[6]]
+    pos = (pos + fields[6] + 3) & ~3
+    return pos, fields, name, data
+
+
 def initramfs(image, ping, net):
     # Edit the uncompressed newc records in place in the kernel's initramfs
     # section. Do not extract archive paths, device nodes or symlinks onto disk.
@@ -68,14 +80,7 @@ def initramfs(image, ping, net):
     pos = INITRAMFS
     archive = bytearray()
     while True:
-        if image[pos:pos + 6] != b"070701":
-            raise ValueError("Expected an uncompressed newc archive")
-        fields = [int(image[pos + i:pos + i + 8], 16) for i in range(6, 110, 8)]
-        pos += 110
-        name = bytes(image[pos:pos + fields[11] - 1])
-        pos = (pos + fields[11] + 3) & ~3
-        data = image[pos:pos + fields[6]]
-        pos = (pos + fields[6] + 3) & ~3
+        pos, fields, name, data = read_entry(image, pos)
         if name.startswith(b"root/"):
             continue  # Discard unrelated demo binaries.
         # Reuse the record of the unused getconf demo for the network tool.

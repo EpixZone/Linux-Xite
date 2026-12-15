@@ -158,7 +158,7 @@ async function isolatedServices(node, host) {
   // This address only exists on lo inside a fresh Linux network namespace.
   // Refuse this mode on a host with ordinary network interfaces.
   const devices = networkInterfaces();
-  assert.equal(host, "93.184.216.34");
+  assert.ok(net.isIPv4(host), "Expected the test namespace IPv4 address");
   assert.deepEqual(Object.keys(devices), ["lo"]);
   assert.ok(devices.lo.some(entry => entry.address === host));
   const tcp = net.createServer(socket => {
@@ -167,7 +167,12 @@ async function isolatedServices(node, host) {
   const udp = dgram.createSocket("udp4");
   udp.on("message", (data, peer) => udp.send("udp-reply-" + data, peer.port, peer.address));
   const web = http.createServer((req, res) => {
-    res.end("http-reply-" + req.method + req.url);
+    res.setHeader("Content-Type", "text/plain");
+    if (req.method === "GET" && req.url === "/green") {
+      res.end("http-reply-GET/green");
+    } else {
+      res.writeHead(404).end("Unexpected request");
+    }
   });
   for (const service of [tcp, udp, web]) {
     if (service === udp) udp.bind(0, host);
