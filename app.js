@@ -216,8 +216,8 @@
       el("label").textContent = owned ? "Your clone address" : "Xite address";
       el("headline").textContent = owned ? "Your Linux clone is ready" : "Linux in EVX";
       el("boot-hint").textContent = owned
-        ? "Bookmark this page to return to your clone."
-        : "Review EVX resources and wildcard ping access before boot.";
+        ? "Bookmark this clone. Review wildcard network access before boot."
+        : "Review EVX resources and wildcard network access before boot.";
       command = cmd;
       controls();
       message();

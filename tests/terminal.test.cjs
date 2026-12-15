@@ -60,12 +60,17 @@ async function open(t) {
   return { page, frame, grant };
 }
 
-test("no startup before wrapper consent, denied and unsupported nodes, clone and ping guide", async t => {
+test("no startup before wrapper consent, denied and unsupported nodes, clone and network guide", async t => {
   const { page, frame } = await open(t);
   assert.equal(await frame.locator("#address").innerText(), address);
   assert.deepEqual(await page.evaluate(() => calls.filter(c => c.cmd.startsWith("evx"))), []);
   await frame.locator("#guide").click();
   await frame.locator("dialog").waitFor();
+  assert.match(await frame.locator("#boot-hint").innerText(), /wildcard network access/);
+  const guide = await frame.locator("dialog").innerText();
+  for (const example of ["ping epix1", "net listen", "net send", "net tcp", "net udp", "net get"]) {
+    assert.ok(guide.includes(example));
+  }
   await page.keyboard.press("Escape");
   await frame.locator("#boot").click();
   await frame.getByText(/Boot cancelled/).waitFor();

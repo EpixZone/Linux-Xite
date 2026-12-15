@@ -8,12 +8,12 @@ with 32 MiB of guest RAM. The shell has root access inside this machine.
 
 Open the signed Linux.epix starter in an updated desktop node. You can
 choose **Boot Linux** immediately to try the shell. To give your machine
-its own address for incoming pings, use these steps.
+its own address for incoming pings and peer messages, use these steps.
 
 1. Choose **Clone Xite**, then confirm **Create xite** in EpixNet.
 2. The tab opens your clone automatically. Bookmark that page so you can
    return to the same address without cloning again.
-3. Choose **Boot Linux** and review the limits and wildcard ping access.
+3. Choose **Boot Linux** and review the limits and wildcard network access.
    Choose **Enable and start** to remember your permissions, or **Allow
    once** for a single boot.
 4. Type `uname -sr` when the prompt appears. Use `poweroff` to shut down.
@@ -30,7 +30,7 @@ uses a separate profile for local development.
 ## Build and run from source
 
 Use a Linux desktop with the [interactive EVX changes in EpixNet PR #850](https://github.com/EpixZone/EpixNet/pull/850).
-Older nodes lack the terminal, signed image reads and ping capabilities.
+Older nodes lack the terminal, signed image reads or networking capabilities.
 Keep the EpixNet checkout next to this project. Use the matching
 `epix-server` and `evx-worker` binaries from the same build.
 
@@ -75,7 +75,7 @@ Press Ctrl+C in the launcher window to shut down the node.
 ## Use the terminal
 
 1. Open the printed URL on the same computer. Choose **Boot Linux**.
-2. Review the terminal, wildcard ping and session limits in the node's
+2. Review the terminal, wildcard destinations and session limits in the node's
    approval dialog. **Allow once** covers this session. **Enable and start**
    saves permission for that publisher. **Deny** leaves Linux stopped.
 3. Type the commands below at the prompt. Press Ctrl+C to interrupt
@@ -106,7 +106,7 @@ See the [approval prompt](docs/approval.png) and [running terminal](docs/termina
 ## Ping a clone
 
 On another node, choose **Clone Xite**, confirm **Create xite**, then
-boot the clone and approve ping. Leave the Xite serving and the guest
+boot the clone and approve network access. Leave the Xite serving and the guest
 running. Copy its full `epix1…` address below the terminal. On the first
 node type `ping -c 2 ` followed by that address and press Enter.
 
@@ -120,10 +120,43 @@ the session or revoking EVX disables replies. Ping never shares a shell.
 `ping [-c 1-4] HOST` defaults to one echo. Wildcard access allows echo
 to public hosts, the exact loopback literals above and EpixNet addresses.
 The broker limits each session to an initial eight requests, then one per
-second. It blocks private LAN targets and gives the guest no general
-socket access. Public DNS and ICMP can reveal your IP. They require a
-direct route and OS support for unprivileged ping sockets. The node's
-proxy or offline settings can disable direct ping. Some hosts drop echo.
+second. It blocks private LAN targets. Public DNS and ICMP can reveal
+your IP. Direct ping requires a clear route and OS support for unprivileged
+ping sockets. The node's proxy or offline settings can disable direct
+ping. Some hosts drop echo.
+
+## Exchange a message between clones
+
+Use two nodes, each running its own serving clone with network access.
+On the receiving clone, run `net listen`. Within 30 seconds, run
+`net send epix1… "Hello from Linux"` on the sending clone, replacing
+`epix1…` with the receiver's full address. The listener echoes the
+first message and exits. Both terminals display the message and the
+[listener](docs/listener.png) shows the sender's address. Both nodes learn each other's
+Xite addresses. A missing reply does not establish whether the other
+clone received the message. Keep private data out of test messages.
+
+## Try the Internet commands
+
+The EVX broker handles a limited set of operations. The guest has no
+Ethernet adapter. Wildcard approval lets the guest contact public
+destinations and can expose your IP. Loopback and private destinations
+are blocked for TCP, UDP and HTTP. Each boot has a shared budget of
+32 connection attempts and 1 MiB of application data. The broker allows
+four open sockets at once. A change to the signed EVX declaration
+requires fresh approval.
+
+| Command | Result |
+| --- | --- |
+| `net get https://example.org/` | Show the HTTP status and a text preview. |
+| `net tcp HOST PORT "Hello"` | Send the text once, read one chunk and close. |
+| `net udp HOST PORT "Hello"` | Send one datagram and wait for one reply. |
+
+Use a server and port that expect your test message. The socket
+commands send the exact text without a newline and wait up to two
+seconds for a reply. Each exchange supports up to 2,800 bytes in
+each direction, or 1,200 for UDP. The terminal replaces bytes outside
+printable ASCII with dots. Run `net` for usage.
 
 ## Tests
 
@@ -137,11 +170,13 @@ make -C guest test
 ```
 
 The following Linux test uses two disposable nodes, Chromium and real
-EVX workers. It creates a clone through the UI and supplies a known
+EVX workers. It creates two clones through the UI and supplies a known
 loopback peer for encrypted EDX. It checks consent, immediate keyboard
 input, returning to the same clone with a saved time limit, IPv4 and
-IPv6, clone replies, LAN refusal, Ctrl+C, revocation and a fresh boot.
-The ping group change is confined to the temporary network namespace.
+IPv6, peer messages, HTTP, TCP, UDP, LAN refusal, Ctrl+C, revocation
+and a fresh boot. The test address and ping group change are confined
+to the temporary network namespace. The address belongs to the local
+test servers for this run. No Internet connection is needed.
 Run this on a host that allows unprivileged user and network namespaces.
 
 ```sh
@@ -149,12 +184,15 @@ bundle=$(find dist -maxdepth 1 -type f -name 'epix1*.zip' -print -quit)
 # If you have multiple builds, set bundle to the ZIP you want to test.
 unshare -Urn bash -ec '
   ip link set lo up
+  ip addr add 93.184.216.34/32 dev lo
   echo "0 0" > /proc/sys/net/ipv4/ping_group_range
-  node tests/e2e.cjs "$1"
+  EPIX_ISOLATED_TEST_IP=93.184.216.34 node tests/e2e.cjs "$1"
 ' bash "$bundle"
 ```
 
-For the separate public echo test, use a host that responds to ICMP.
+For the separate [public test](docs/internet.png), use a host that
+responds to ICMP. Set `EPIX_HTTPS_TEST=1` to also fetch
+`https://example.org/` and verify the result.
 
 ```sh
 EPIX_PING_HOST=one.one.one.one node tests/e2e.cjs "$bundle"

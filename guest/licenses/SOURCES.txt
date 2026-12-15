@@ -1,7 +1,7 @@
 Linux.epix guest sources and notices
 
 This Xite bundles a RISC-V emulator, Linux kernel and BusyBox userspace.
-The source of the EVX adapter, ping utility, image modifications and build
+The source of the EVX adapter, network tools, image modifications and build
 scripts is under guest/. The Makefile builds the signed guest payloads.
 See guest/README.md for details.
 

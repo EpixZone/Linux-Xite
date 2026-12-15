@@ -7,7 +7,9 @@ const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
-const { homedir } = require("node:os");
+const dgram = require("node:dgram");
+const http = require("node:http");
+const { homedir, networkInterfaces } = require("node:os");
 const { join, resolve, basename } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { once } = require("node:events");
@@ -27,6 +29,7 @@ const bundle = join(dist, selected.name);
 const starter = basename(selected.name, ".zip");
 const root = fs.mkdtempSync(join(homedir(), ".linux-evx-"));
 const children = [];
+const listeners = [];
 let browser;
 
 async function port() {
@@ -104,7 +107,9 @@ async function boot(node, choice) {
   const button = page.locator(".button-choice-" + choice + ":visible").last();
   await button.waitFor();
   const prompt = await page.locator("body").innerText();
-  assert.match(prompt, /Wildcard network access/);
+  for (const scope of ["ping", "TCP", "UDP", "HTTP and HTTPS", "EpixNet peer messages"]) {
+    assert.ok(prompt.includes("Wildcard network access (*) for " + scope), "Missing consent for " + scope);
+  }
   if (choice === "start") {
     assert.match(prompt, /125 s of run time/);
     assert.doesNotMatch(prompt, /Enable and start/);
@@ -112,6 +117,7 @@ async function boot(node, choice) {
   // The trusted wrapper blocks accidental approvals for the first 500ms.
   await delay(700);
   if (choice === "deny") await shot(node, "approval");
+  if (choice === "start") await shot(node, "start-session");
   await button.click();
   if (choice === "deny") {
     await frame.getByText(/Boot cancelled/).waitFor();
@@ -133,6 +139,47 @@ async function command(node, text, expected) {
   console.log(text, "passed");
 }
 
+async function createClone(node) {
+  await node.page.bringToFront();
+  await node.frame.getByRole("button", { name: /Clone/ }).click();
+  await node.page.getByText("Create xite", {exact:true}).click();
+  await node.page.waitForURL(url => !url.pathname.includes(starter) && /epix1/.test(url.pathname));
+  await node.frame.locator("#boot:enabled").waitFor();
+  const address = await node.frame.locator("#address").innerText();
+  assert.match(address, /^epix1[a-z0-9]{38}$/);
+  assert.notEqual(address, starter);
+  assert.equal(await node.frame.locator("#label").innerText(), "Your clone address");
+  assert.match(await node.frame.locator("#boot-hint").innerText(), /Bookmark/);
+  console.log("Created clone", address);
+  return address;
+}
+
+async function isolatedServices(node, host) {
+  // This address only exists on lo inside a fresh Linux network namespace.
+  // Refuse this mode on a host with ordinary network interfaces.
+  const devices = networkInterfaces();
+  assert.equal(host, "93.184.216.34");
+  assert.deepEqual(Object.keys(devices), ["lo"]);
+  assert.ok(devices.lo.some(entry => entry.address === host));
+  const tcp = net.createServer(socket => {
+    socket.once("data", data => socket.end("tcp-reply-" + data));
+  });
+  const udp = dgram.createSocket("udp4");
+  udp.on("message", (data, peer) => udp.send("udp-reply-" + data, peer.port, peer.address));
+  const web = http.createServer((req, res) => {
+    res.end("http-reply-" + req.method + req.url);
+  });
+  for (const service of [tcp, udp, web]) {
+    if (service === udp) udp.bind(0, host);
+    else service.listen(0, host);
+    await once(service, "listening");
+    listeners.push(service);
+  }
+  await command(node, `net tcp ${host} ${tcp.address().port} red`, /^tcp-reply-red$/);
+  await command(node, `net udp ${host} ${udp.address().port} blue`, /^udp-reply-blue$/);
+  await command(node, `net get http://${host}:${web.address().port}/green`, /^http-reply-GET\/green$/);
+}
+
 async function run() {
   browser = await chromium.launch();
   if (process.env.EPIX_PING_HOST) {
@@ -141,31 +188,28 @@ async function run() {
     const client = await start("client", [bundle]);
     await boot(client, "once");
     await command(client, "ping " + host, /1 transmitted, 1 received/);
+    if (process.env.EPIX_HTTPS_TEST) {
+      await command(client, "net get https://example.org/", /^HTTP 200/);
+      await client.frame.locator(".xterm-rows").getByText(/Example Domain/).first().waitFor();
+    }
     await shot(client, "internet");
     await client.frame.locator("#stop").click();
     await client.frame.locator("#restart").waitFor();
-    console.log("PASS. Public echo from inside Linux.");
+    console.log(process.env.EPIX_HTTPS_TEST ? "PASS. Public echo and HTTPS from inside Linux." : "PASS. Public echo from inside Linux.");
     return;
   }
   const owner = await start("owner", [bundle]);
   await shot(owner, "welcome");
-  await owner.frame.getByRole("button", { name: /Clone/ }).click();
-  await owner.page.getByText("Create xite", {exact:true}).click();
-  await owner.page.waitForURL(url => !url.pathname.includes(starter) && /epix1/.test(url.pathname));
-  await owner.frame.locator("#boot:enabled").waitFor();
-  const clone = await owner.frame.locator("#address").innerText();
-  assert.match(clone, /^epix1[a-z0-9]{38}$/);
-  assert.notEqual(clone, starter);
-  assert.equal(await owner.frame.locator("#label").innerText(), "Your clone address");
-  assert.match(await owner.frame.locator("#boot-hint").innerText(), /Bookmark/);
+  const clone = await createClone(owner);
   await shot(owner, "clone");
-  console.log("Created clone", clone);
   const publicZip = join(root, clone + ".zip");
   execFileSync("/usr/bin/zip", ["-qr", publicZip, clone], { cwd: join(owner.profile, "data") });
   const client = await start("client", [bundle, publicZip]);
   admin(client, clone, "peerAdd", { peer: "127.0.0.1:" + owner.edx });
   await boot(client, "deny");
   assert.equal(admin(client, starter, "evxStatus").run_count, 0);
+  const sender = await createClone(client);
+  assert.notEqual(sender, clone);
   await boot(owner, "enable");
   // A new clone should be ready for typing without a click to focus the shell.
   await owner.page.keyboard.type("uname -sr");
@@ -184,32 +228,43 @@ async function run() {
   await boot(owner, "start");
   assert.equal(admin(owner, clone, "evxStatus").grant.limits.wall_seconds, 125);
   await boot(client, "once");
-  assert.equal(admin(client, starter, "evxStatus").grant, null);
+  assert.equal(admin(client, sender, "evxStatus").grant, null);
   await command(client, "uname -a", /Linux linux 6.1.14/);
   await command(client, "echo linux > /root/evx-test && cat /root/evx-test | tr a-z A-Z", /^LINUX$/);
   await command(client, "ping -c 2 127.0.0.1", /2 transmitted, 2 received/);
   await command(client, "ping ::1", /reply from ::1/);
   await command(client, "ping -c 2 " + clone, new RegExp("reply from " + clone + ": seq=2"));
+  await command(owner, "net listen", /Waiting for one EpixNet message/);
+  await command(client, "net send " + clone + " hello-peer", /^hello-peer$/);
+  const receiver = owner.frame.locator(".xterm-rows");
+  await receiver.getByText("Echoed to " + sender, {exact:true}).waitFor();
+  await receiver.getByText(/^hello-peer$/).waitFor();
+  await shot(owner, "listener");
+  if (process.env.EPIX_ISOLATED_TEST_IP) await isolatedServices(client, process.env.EPIX_ISOLATED_TEST_IP);
   await shot(client, "terminal");
   await command(client, "ping 192.168.1.1", /expected a public host/);
+  await command(client, "net tcp 127.0.0.1 80 test || echo tcp-blocked", /^tcp-blocked$/);
+  await command(client, "net udp 127.0.0.1 53 test || echo udp-blocked", /^udp-blocked$/);
+  await command(client, "net get http://127.0.0.1/ || echo http-blocked", /^http-blocked$/);
   await command(client, "sleep 60", /sleep 60/);
   await client.page.keyboard.press("Control+c");
   await command(client, "echo $((6*7))", /^42$/);
   admin(owner, clone, "evxRevoke");
   await owner.frame.locator("#restart").waitFor();
   await command(client, "ping " + clone, /ping timed out|No authenticated reply/);
+  await command(client, "net send " + clone + " after-stop", /no authenticated EpixNet listener|network call timed out|exchange timed out/);
   await client.frame.locator("#stop").click();
   await client.frame.locator("#restart").waitFor();
-  assert.equal(admin(client, starter, "evxStatus").running, false);
+  assert.equal(admin(client, sender, "evxStatus").running, false);
   await boot(client, "once");
   await command(client, "ls /root/evx-test", /No such file|not found/);
   await command(client, "poweroff", /poweroff/);
   await client.frame.locator("#restart").waitFor();
-  const status = admin(client, starter, "evxStatus");
+  const status = admin(client, sender, "evxStatus");
   assert.equal(status.running, false);
   assert.equal(status.runs[0].status, "ok");
   assert.ok(!JSON.stringify(status).includes("/root/evx-test"));
-  console.log("PASS. Denial, consent, clone, shell, ICMP, EDX, revocation, stop, reboot, poweroff.");
+  console.log("PASS. Consent, clones, shell, ping, peer messages, local network refusal, revocation and reboot.");
 }
 
 run().catch(async error => {
@@ -227,6 +282,7 @@ run().catch(async error => {
     if (fs.existsSync(path)) console.error(fs.readFileSync(path,"utf8").slice(-1200));
   }
 }).finally(async () => {
+  for (const service of listeners) service.close();
   await browser?.close();
   await Promise.all(children.map(async child => {
     if (child.exitCode !== null || child.signalCode !== null) return;

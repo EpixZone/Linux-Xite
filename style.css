@@ -135,7 +135,7 @@ dialog ol { padding-left: 20px; }
 dialog li { margin: 9px 0; }
 dialog h3 { font-size: 16px; margin: 20px auto 7px; }
 dialog p { color: var(--dim); }
-dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; border-radius: 6px; }
+dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; border-radius: 6px; overflow-x: auto; }
 @media (max-width: 700px) {
   body { padding: 0 10px; font-size: 14px; }
   header { min-height: 64px; padding-right: 78px; }
@@ -154,7 +154,7 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
   #welcome img { width: 215px; height: auto; }
   footer { min-height: 52px; gap: 4px; }
 }
-@media (max-width: 425px) {
+@media (max-width: 450px) {
   #guide span, #clone svg, .caption svg, .expanded .caption { display: none; }
   .expanded .tools { margin-left: auto; }
   #welcome small { max-width: 30ch; }

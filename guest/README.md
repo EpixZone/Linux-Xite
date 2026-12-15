@@ -16,12 +16,12 @@ Clang and LLD 21.1.8 produced these checksums.
 
 | File | SHA-256 |
 | --- | --- |
-| build/linux.wasm | d8bcfd8ae2dd345d1f1d0ea89a80bc5d1e4333bb1c237f3453d0a8be65e26c00 |
-| build/Image | fb4e9af7f105182bf8ef870a581b23eeed6875fb2ccfd14178e877f20d795177 |
+| build/linux.wasm | df3f1c4a7b90e54446e432d4f0abea37d3c883750ebab3c0aa74feb6001cbfcd |
+| build/Image | 28c59e1e80d404e2d82e5e3eb0da7277a7d0a2bd1bfb1b22173e2e866c300dd4 |
 
 ## How it runs
 
-`machine.c` supplies memory, a timer, serial I/O and a single echo device to
+`machine.c` supplies memory, a timer, serial I/O and two network devices to
 the mini-rv32ima RISC-V CPU. EVX boots the Wasm module with 32 MiB of emulated
 RAM. The only imported function is `evx.call`. The signed dependencies, read
 in order with `program.read`, contain the kernel and its initramfs. The guest
@@ -40,13 +40,18 @@ the BusyBox ping symlink with a bFLT executable. `ping [-c 1-4] HOST` makes
 one request per echo through a store to virtual address 0x10001000.
 The broker checks the network grant and handles the request. Redirecting
 output, pipelines, exit codes and Ctrl+C use normal Linux mechanisms.
-The guest has no virtual Ethernet adapter. Other programs cannot open
-connections through this device.
+
+`net.c` builds a second bFLT utility. It requests one exchange via a
+store to 0x10002000. `network.h` handles the EVX requests for TCP, UDP,
+HTTP GET and EpixNet peer messages. The broker enforces the approved
+destinations. The guest has no virtual Ethernet adapter. `net listen`
+waits for one peer message and echoes its original bytes, while both
+terminals display only printable ASCII. Run `net` for command syntax.
 
 `smoke.mjs` starts the compiled module with a test broker. It exercises
 boot, typeahead, Linux utilities, files, pipelines, interrupting a process,
-ping success and denial, invalid arguments and shutdown. The script supplies
-test echo results and never contacts the named targets.
+TCP, UDP, HTTP, peer messages, ping, denial, invalid arguments and shutdown.
+The script supplies test results and never contacts the named targets.
 
 ## Sources
 

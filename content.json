@@ -1,6 +1,6 @@
 {
   "title": "Linux.epix",
-  "description": "Boot a RISC-V Linux shell in EVX and ping other Xites on EpixNet.",
+  "description": "Boot a RISC-V Linux shell in EVX and exchange messages with other Xites on EpixNet.",
   "cloneable": true,
   "postmessage_nonce_security": true,
   "background-color": "#101315",
@@ -17,7 +17,11 @@
         "capabilities": [
           {"api": "terminal.io"},
           {"api": "program.read"},
-          {"api": "network.ping"}
+          {"api": "network.ping"},
+          {"api": "network.tcp", "destinations": ["*"]},
+          {"api": "network.udp", "destinations": ["*"]},
+          {"api": "network.http", "destinations": ["*"]},
+          {"api": "epix.connect", "destinations": ["*"]}
         ],
         "limits": {
           "memory_bytes": 67108864,

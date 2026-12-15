@@ -34,7 +34,8 @@ def public_files():
         ("addon-fit", "LICENSE", "licenses/addon-fit.txt")
     ]:
         files[destination] = read(f"node_modules/@xterm/{package}/{source}")
-    for name in ("Makefile", "README.md", "machine.c", "ping.c", "ping.h", "ping.ld", "image.py", "smoke.mjs"):
+    for name in ("Makefile", "README.md", "machine.c", "cli.h", "ping.c", "ping.h", "ping.ld",
+                 "net.c", "net.h", "network.h", "image.py", "smoke.mjs"):
         files[f"guest/{name}"] = read(f"guest/{name}")
     notices = ROOT / "guest/licenses"
     if not notices.is_dir() or not any(notices.iterdir()):

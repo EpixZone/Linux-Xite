@@ -42,11 +42,12 @@ def flat(code):
     return header + code
 
 
-def initramfs(image, ping):
+def initramfs(image, ping, net):
     # Edit the uncompressed newc records in place in the kernel's initramfs
     # section. Do not extract archive paths, device nodes or symlinks onto disk.
     changes = {
         b"bin/ping": ping,
+        b"bin/net": net,
         b"etc/hostname": b"linux\n",
         b"etc/inittab": (
             b"::sysinit:/bin/mount -t proc proc /proc\n"
@@ -75,8 +76,12 @@ def initramfs(image, ping):
         pos = (pos + fields[11] + 3) & ~3
         data = image[pos:pos + fields[6]]
         pos = (pos + fields[6] + 3) & ~3
-        if name.startswith(b"root/") or name == b"usr/bin/getconf":
+        if name.startswith(b"root/"):
             continue  # Discard unrelated demo binaries.
+        # Reuse the record of the unused getconf demo for the network tool.
+        if name == b"usr/bin/getconf":
+            name = b"bin/net"
+            fields[11] = len(name) + 1
         if name in changes:
             data = changes.pop(name)
             fields[6] = len(data)
@@ -106,7 +111,7 @@ def main():
     fetch(IMAGES, ZIP, "add651195348b538c309becb39c5f8ef4f9d15ec275a2954b02016fc38091393")
     with ZipFile(BUILD / ZIP) as archive:
         image = bytearray(archive.read("Image"))
-    initramfs(image, flat((BUILD / "ping.bin").read_bytes()))
+    initramfs(image, flat((BUILD / "ping.bin").read_bytes()), flat((BUILD / "net.bin").read_bytes()))
     (BUILD / "Image").write_bytes(image)
 
 

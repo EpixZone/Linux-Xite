@@ -8,14 +8,14 @@ all: build/linux.wasm build/Image
 build:
 	mkdir -p $@
 
-build/ping.bin: ping.c ping.h ping.ld | build
+build/%.bin: %.c %.h cli.h ping.ld | build
 	$(CLANG) $(FLAGS) --target=riscv32 -march=rv32ima -mabi=ilp32 -fpie \
-		-Wl,--oformat=binary,--no-relax,-T,ping.ld ping.c -o $@
+		-Wl,--oformat=binary,--no-relax,-T,ping.ld $< -o $@
 
-build/Image: image.py build/ping.bin
+build/Image: image.py build/ping.bin build/net.bin
 	$(PYTHON) image.py
 
-build/linux.wasm: machine.c ping.h build/Image
+build/linux.wasm: machine.c ping.h net.h network.h build/Image
 	$(CLANG) $(FLAGS) -O3 --target=wasm32 -mcpu=mvp -mbulk-memory -msign-ext \
 		-fwrapv -fno-strict-aliasing -Wno-unused-parameter -Ibuild \
 		-Wl,--strip-all,--no-entry,--export=run,--export-memory machine.c -o $@

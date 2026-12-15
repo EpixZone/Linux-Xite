@@ -62,27 +62,34 @@ static int base64_digit(char c) {
     return -1;
 }
 
+static int decode_data(uint8_t *out, unsigned capacity) {
+    const char *p = field("\"data_b64\":\"");
+    if (!p) return -1;
+    unsigned bits = 0, value = 0, size = 0;
+    while (*p != '"' && *p != '=') {
+        int d = base64_digit(*p++);
+        if (d < 0) return -1;
+        value = (value << 6) | d;
+        bits += 6;
+        if (bits >= 8) {
+            if (size >= capacity) return -1;
+            bits -= 8;
+            out[size++] = value >> bits;
+        }
+    }
+    return size;
+}
+
 static int load_image(void) {
     unsigned offset = 0;
     for (;;) {
         char *end = append(request, "{\"op\":\"program.read\",\"offset\":");
         end = decimal(end, offset);
         if (!exchange(append(end, "}"))) return 0;
-        const char *p = field("\"data_b64\":\"");
-        if (!p) return 0;
-        unsigned bits = 0, value = 0, before = offset;
-        while (*p != '"' && *p != '=') {
-            int d = base64_digit(*p++);
-            if (d < 0) return 0;
-            value = (value << 6) | d;
-            bits += 6;
-            if (bits >= 8) {
-                if (offset >= RAM_SIZE - 4096) return 0;
-                bits -= 8;
-                ram[offset++] = value >> bits;
-            }
-        }
-        if (offset - before < 3000) return offset != 0;
+        int n = decode_data(ram + offset, RAM_SIZE - 4096 - offset);
+        if (n < 0) return 0;
+        offset += n;
+        if (n < 3000) return offset != 0;
     }
 }
 
@@ -125,6 +132,20 @@ static void terminal(unsigned wait_ms) {
     }
 }
 
+static void broker_error(char error[161]) {
+    const char *text = field("\"error\":\"");
+    if (!text) return;
+    unsigned i = 0;
+    while (i < 160 && text[i] >= ' ' && text[i] <= '~' &&
+           text[i] != '"' && text[i] != '\\') {
+        error[i] = text[i];
+        i++;
+    }
+    error[i] = 0;
+}
+
+#include "network.h"
+
 static void ping_device(uint32_t addr) {
     unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
     if ((offset & 3) || offset > RAM_SIZE - sizeof(struct Echo)) return;
@@ -138,15 +159,7 @@ static void ping_device(uint32_t addr) {
     char *end = append(request, "{\"op\":\"network.ping\",\"host\":\"");
     end = append(end, msg->host);
     if (!exchange(append(end, "\"}"))) {
-        const char *error = field("\"error\":\"");
-        if (!error) return;
-        i = 0;
-        while (i < sizeof msg->error - 1 && error[i] >= ' ' && error[i] <= '~' &&
-               error[i] != '"' && error[i] != '\\') {
-            msg->error[i] = error[i];
-            i++;
-        }
-        msg->error[i] = 0;
+        broker_error(msg->error);
         return;
     }
     const char *p = field("\"micros\":");
@@ -187,6 +200,7 @@ static void write_device(uint32_t addr, uint32_t value) {
         case 0x11004000: cpu.timermatchl = value; break;
         case 0x11004004: cpu.timermatchh = value; break;
         case PING_DEVICE: ping_device(value); break;
+        case NET_DEVICE: network_device(value); break;
     }
 }
 
