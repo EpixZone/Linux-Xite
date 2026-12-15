@@ -23,7 +23,7 @@ body {
 h1, h2, h3, p { margin: 0; }
 .mono, h1, pre, code, time { font-family: ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-button, header, nav, h1, .bar, .caption, .tools, .specs, footer, #status, #keys { display: flex; align-items: center; }
+button, header, h1, .bar, .caption, .tools, .specs, footer, #status, #keys { display: flex; align-items: center; }
 button {
   background: transparent;
   border: 1px solid transparent;
@@ -44,9 +44,7 @@ header { min-height: clamp(76px, 11vh, 104px); padding-right: max(0px, 96px - ma
 h1 { font-size: 24px; letter-spacing: -.05em; font-weight: 650; }
 h1 img { margin-right: 12px; }
 h1 span { color: var(--mint); }
-nav { gap: 12px; }
-#clone, #restart { color: var(--ink); border-color: #3b4546; gap: 0; }
-#clone svg { margin-right: 8px; }
+#restart { color: var(--ink); border-color: #3b4546; }
 main {
   display: grid;
   grid-template-rows: auto 1fr;
@@ -142,9 +140,7 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
   h1 { font-size: 19px; }
   h1 img { width: 26px; height: 26px; margin-right: 7px; }
   .wide, .specs svg, footer > svg { display: none; }
-  nav { gap: 4px; }
-  nav button { font-size: 13px; padding: 7px; gap: 4px; }
-  #clone svg { margin-right: 4px; }
+  #guide { font-size: 13px; padding: 7px; gap: 4px; }
   .bar, .specs { padding-inline: 11px; }
   .bar { min-height: 46px; }
   .caption, .tools { gap: 7px; font-size: 13px; }
@@ -155,7 +151,7 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
   footer { min-height: 52px; gap: 4px; }
 }
 @media (max-width: 450px) {
-  #guide span, #clone svg, .caption svg, .expanded .caption { display: none; }
+  #guide span, .caption svg, .expanded .caption { display: none; }
   .expanded .tools { margin-left: auto; }
   #welcome small { max-width: 30ch; }
 }

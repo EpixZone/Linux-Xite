@@ -6,21 +6,22 @@ with 32 MiB of guest RAM. The shell has root access inside this machine.
 
 ## Start from EpixNet
 
-Open the signed Linux.epix starter in an updated desktop node. You can
-choose **Boot Linux** immediately to try the shell. To give your machine
-its own address for incoming pings and peer messages, use these steps.
+1. Open the signed Linux.epix starter in an updated Epix Browser. Once
+   it connects, choose **Boot Linux**. EpixNet opens the
+   [approval prompt](docs/approval.png) in the upper right.
+2. Review the resource limits and wildcard network access. At the bottom
+   of the prompt, choose **Allow once** for a single boot or
+   **Enable and start** to remember your permissions.
+3. Type `uname -sr` when the shell appears. Use `poweroff` to shut down.
 
-1. Choose **Clone Xite**, then confirm **Create xite** in EpixNet.
-2. The tab opens your clone automatically. Bookmark that page so you can
-   return to the same address without cloning again.
-3. Choose **Boot Linux** and review the limits and wildcard network access.
-   Choose **Enable and start** to remember your permissions, or **Allow
-   once** for a single boot.
-4. Type `uname -sr` when the prompt appears. Use `poweroff` to shut down.
+If you saved your permissions, choose **Boot Linux** and confirm
+**Start session** on your next visit. This keeps your saved limits.
+Each boot gives you a fresh filesystem.
 
-After enabling EVX, reopen the bookmark, choose **Boot Linux** and
-confirm **Start session**. This keeps your saved limits. Each boot gives
-you a fresh filesystem. Keep the node profile to retain the clone key.
+To receive pings and peer messages at your own address, find Linux.epix
+on the EpixNet dashboard. Open **Actions (⋯)** on its row and choose
+**Clone**. Bookmark the clone that opens and keep the node profile to
+retain its signing key. Boot the clone using the same steps above.
 
 See the [clone page](docs/clone.png) and [returning session prompt](docs/start-session.png).
 
@@ -105,7 +106,7 @@ See the [approval prompt](docs/approval.png) and [running terminal](docs/termina
 
 ## Ping a clone
 
-On another node, choose **Clone Xite**, confirm **Create xite**, then
+On another node, [clone Linux.epix from the dashboard](#start-from-epixnet),
 boot the clone and approve network access. Leave the Xite serving and the guest
 running. Copy its full `epix1…` address below the terminal. On the first
 node type `ping -c 2 ` followed by that address and press Enter.
@@ -170,8 +171,8 @@ make -C guest test
 ```
 
 The following Linux test uses two disposable nodes, Chromium and real
-EVX workers. It creates two clones through the UI and supplies a known
-loopback peer for encrypted EDX. It checks consent, immediate keyboard
+EVX workers. It uses the node’s operator socket to create two clones and
+add a known loopback peer for encrypted EDX. It checks consent, immediate keyboard
 input, returning to the same clone with a saved time limit, IPv4 and
 IPv6, peer messages, HTTP, TCP, UDP, LAN refusal, Ctrl+C, revocation
 and a fresh boot. The test address and ping group change are confined

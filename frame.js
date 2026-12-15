@@ -1,5 +1,26 @@
 "use strict";
 
+function wrapperOrigins() {
+  const wrapper = new URL(location.href);
+  const origins = new Set();
+  function addHost(host) {
+    wrapper.hostname = host;
+    origins.add(wrapper.origin);
+  }
+  // Epix Browser isolates the page at NAME.content.epix. Only the
+  // corresponding wrapper on NAME.epix may receive the handshake.
+  const content = /^([a-z0-9-]+)\.content\.epix$/.exec(location.hostname);
+  if (content) {
+    addHost(content[1] + ".epix");
+    if (/^epix1[a-z0-9]{38}$/.test(content[1])) addHost(content[1]);
+  } else if (/^epix-epix1[a-z0-9]{38}\.localhost$/.test(location.hostname)) {
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) addHost(host);
+  } else {
+    origins.add(location.origin);
+  }
+  return origins;
+}
+
 // The wrapper owns the socket, consent prompt and address binding.
 function connectXite(open, close) {
   const nonce = new URLSearchParams(location.search).get("wrapper_nonce");
@@ -8,18 +29,13 @@ function connectXite(open, close) {
     return;
   }
 
-  // Isolated Xite files can be served on an epix-ADDRESS.localhost
-  // subdomain. The wrapper stays on the original loopback host and port.
-  const origins = new Set([location.origin]);
-  if (/^epix-epix1[a-z0-9]{38}\.localhost$/.test(location.hostname)) {
-    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
-      const wrapper = new URL(location.href);
-      wrapper.hostname = host;
-      origins.add(wrapper.origin);
-    }
-  }
+  const origins = wrapperOrigins();
   const ancestor = location.ancestorOrigins?.[0];
-  let target = origins.has(ancestor) ? ancestor : null;
+  if (ancestor && !origins.has(ancestor)) {
+    close("Open this Xite through its own EpixNet page.");
+    return;
+  }
+  let target = ancestor || null;
   const pending = new Map();
   let sequence = 0;
   let online = false;

@@ -141,13 +141,14 @@ async function command(node, text, expected) {
 
 async function createClone(node) {
   await node.page.bringToFront();
-  await node.frame.getByRole("button", { name: /Clone/ }).click();
-  await node.page.getByText("Create xite", {exact:true}).click();
-  await node.page.waitForURL(url => !url.pathname.includes(starter) && /epix1/.test(url.pathname));
-  await node.frame.locator("#boot:enabled").waitFor();
-  const address = await node.frame.locator("#address").innerText();
+  // Use the dashboard's clone command without fetching the dashboard in
+  // this isolated network. EVX permissions still go through the browser.
+  const { address } = admin(node, starter, "siteClone", { address: starter, redirect: false });
   assert.match(address, /^epix1[a-z0-9]{38}$/);
   assert.notEqual(address, starter);
+  await node.page.goto("http://127.0.0.1:" + node.ui + "/" + address + "/");
+  await node.frame.locator("#boot:enabled").waitFor();
+  assert.equal(await node.frame.locator("#address").innerText(), address);
   assert.equal(await node.frame.locator("#label").innerText(), "Your clone address");
   assert.match(await node.frame.locator("#boot-hint").innerText(), /Bookmark/);
   console.log("Created clone", address);

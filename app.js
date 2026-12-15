@@ -4,7 +4,7 @@
   const el = id => document.getElementById(id);
   const main = document.querySelector("main");
   const addressPattern = /^epix1[023456789acdefghjklmnpqrstuvwxyz]{38}$/;
-  let command, session, terminal, awaitingApproval = false, cloning = false;
+  let command, session, terminal, awaitingApproval = false;
 
   function message(text = "") {
     el("message").textContent = text;
@@ -12,9 +12,8 @@
   }
 
   function controls() {
-    const busy = Boolean(awaitingApproval || session || cloning || !command);
-    el("boot").disabled = el("restart").disabled = el("clone").disabled = busy;
-    el("clone").title = session ? "Stop Linux before cloning" : "Create your own Xite";
+    const busy = Boolean(awaitingApproval || session || !command);
+    el("boot").disabled = el("restart").disabled = busy;
     el("copy").disabled = !command;
     el("stop").hidden = el("remaining").hidden = el("keys").hidden = !session;
     el("stop").disabled = Boolean(session?.stopping);
@@ -100,7 +99,7 @@
   }
 
   async function boot() {
-    if (!command || session || awaitingApproval || cloning) return;
+    if (!command || session || awaitingApproval) return;
     awaitingApproval = true;
     message();
     controls();
@@ -166,20 +165,6 @@
     terminal?.focus();
   };
   el("guide").onclick = () => document.querySelector("dialog").showModal();
-  el("clone").onclick = async () => {
-    cloning = true;
-    controls();
-    message();
-    try {
-      const result = await command("siteClone", { address: el("address").textContent });
-      if (!addressPattern.test(result?.address)) message("Clone cancelled.");
-    } catch (error) {
-      message(error.message);
-    } finally {
-      cloning = false;
-      controls();
-    }
-  };
   let copiedTimer;
   el("copy").onclick = async () => {
     const address = el("address");
@@ -199,6 +184,7 @@
 
   function disconnected(reason) {
     command = null;
+    el("boot-hint").textContent = "Connect to EpixNet to boot Linux.";
     if (session) finish(reason);
     else {
       controls();
@@ -215,9 +201,8 @@
       const owned = site.settings?.own === true && site.privatekey === true;
       el("label").textContent = owned ? "Your clone address" : "Xite address";
       el("headline").textContent = owned ? "Your Linux clone is ready" : "Linux in EVX";
-      el("boot-hint").textContent = owned
-        ? "Bookmark this clone. Review wildcard network access before boot."
-        : "Review EVX resources and wildcard network access before boot.";
+      el("boot-hint").textContent = (owned ? "Bookmark this clone. " : "") +
+        "Boot Linux opens EpixNet’s approval prompt for EVX resources and wildcard network access.";
       command = cmd;
       controls();
       message();

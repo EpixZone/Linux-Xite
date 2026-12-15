@@ -16,16 +16,10 @@
 <body>
   <header>
     <h1><img src="icon.svg" width="34" height="34" alt="">Linux<span>.epix</span></h1>
-    <nav aria-label="Xite actions">
-      <button id="guide" aria-haspopup="dialog" aria-label="Network guide" title="Network guide">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.4 2.4c-1.2.7-1.6 1.2-1.6 2.1m0 3v.1"/></svg>
-        <span>Network guide</span>
-      </button>
-      <button id="clone" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V6q0-2 2-2h9"/></svg>
-        Clone<span class="wide">&nbsp;Xite</span>
-      </button>
-    </nav>
+    <button id="guide" aria-haspopup="dialog" aria-label="Network guide" title="Network guide">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.4 2.4c-1.2.7-1.6 1.2-1.6 2.1m0 3v.1"/></svg>
+      <span>Network guide</span>
+    </button>
   </header>
 
   <main aria-label="Linux virtual machine">
@@ -49,11 +43,11 @@
       <img src="penguin.svg" alt="" width="258" height="138">
       <h2 id="headline">Linux in EVX</h2>
       <p>Boot a BusyBox shell for up to 5 minutes.<br>Files disappear when the session ends.</p>
-      <button id="boot" disabled>
+      <button id="boot" aria-describedby="boot-hint" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8z" fill="currentColor"/></svg>
         <span>Boot Linux</span>
       </button>
-      <small id="boot-hint">Review EVX resources and wildcard network access before boot.</small>
+      <small id="boot-hint">Waiting for EpixNet to connect…</small>
     </section>
     <div id="terminal" hidden></div>
     <div id="keys" aria-label="Terminal shortcuts" hidden>
@@ -87,7 +81,7 @@
     <h2 id="guide-title">Network guide</h2>
     <h3>Ping another Xite</h3>
     <ol>
-      <li>On the other node, open Linux.epix and choose <b>Clone Xite</b> to get a unique address.</li>
+      <li>On the other node, find Linux.epix in the EpixNet dashboard. Open <b>Actions (⋯)</b> and choose <b>Clone</b> to get a unique address.</li>
       <li>Boot Linux in the clone, approve network access and keep its session running. Copy the address below its terminal.</li>
       <li>In this shell, type <code>ping</code>, a space and the other Xite’s address, then press Enter.</li>
     </ol>

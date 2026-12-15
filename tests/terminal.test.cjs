@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 
 const address = "epix1" + "q".repeat(38);
 
-async function open(t) {
+async function open(t, wrapper = "http://localhost", content = wrapper) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -24,12 +24,12 @@ async function open(t) {
     if (!file) return route.fulfill({ contentType: "text/html", body: "<!doctype html><body style='margin:0'></body>" });
     return route.fulfill({ path: join(__dirname, "..", assets[file] || file) });
   });
-  await page.goto("http://localhost/");
-  await page.evaluate(address => {
+  await page.goto(wrapper + "/");
+  await page.evaluate(({ address, content }) => {
     const frame = document.createElement("iframe");
     frame.style = "height:100vh;width:100%;border:0;display:block";
-    frame.sandbox = "allow-scripts";
-    frame.src = "/index.html?wrapper_nonce=test";
+    frame.sandbox = location.origin === content ? "allow-scripts" : "allow-scripts allow-same-origin";
+    frame.src = content + "/index.html?wrapper_nonce=test";
     window.calls = [];
     window.send = data => frame.contentWindow.postMessage(data, "*");
     let booting;
@@ -40,7 +40,6 @@ async function open(t) {
       switch (cmd) {
         case "innerReady": return send({ cmd: "wrapperOpenedWebsocket" });
         case "siteInfo": return respond({ content: { address } });
-        case "siteClone": return respond({ address });
         case "evxRequest":
           booting = true;
           return respond(window.grant || { granted: false });
@@ -53,21 +52,39 @@ async function open(t) {
       }
     });
     document.body.append(frame);
-  }, address);
+  }, { address, content });
   const frame = page.frameLocator("iframe");
-  await frame.getByText("Stopped", { exact: true }).waitFor({ timeout: 5000 });
+  await frame.locator("#status").filter({ hasText: /Stopped|Offline/ }).waitFor({ timeout: 5000 });
   const grant = () => page.evaluate(() => { window.grant = { granted: true, terminal: "session", wall_seconds: 300 }; });
   return { page, frame, grant };
 }
 
-test("no startup before wrapper consent, denied and unsupported nodes, clone and network guide", async t => {
+test("Epix Browser connects the isolated content host to its own approval prompt", async t => {
+  const { page, frame } = await open(t, `https://${address}.epix`, `https://${address}.content.epix`);
+  assert.equal(await frame.locator("#address").innerText(), address);
+  await frame.locator("#boot").click({ timeout: 3000 });
+  await frame.getByText(/Boot cancelled/).waitFor();
+  const commands = await page.evaluate(() => calls.map(c => c.cmd));
+  assert.deepEqual(commands.filter(cmd => cmd.startsWith("evx")), ["evxRequest"]);
+});
+
+test("an unrelated Epix host cannot receive the nonce or request a boot", async t => {
+  const { page, frame } = await open(t, "https://other.epix", "https://linux.content.epix");
+  assert.equal(await frame.locator("#status").innerText(), "Offline");
+  assert.ok(await frame.locator("#boot").isDisabled());
+  assert.deepEqual(await page.evaluate(() => calls), []);
+});
+
+test("boot explains consent, handles denial and leaves cloning to the dashboard", async t => {
   const { page, frame } = await open(t);
   assert.equal(await frame.locator("#address").innerText(), address);
+  assert.equal(await frame.getByRole("button", { name: /clone/i }).count(), 0);
+  assert.match(await frame.locator("#boot-hint").innerText(), /Boot Linux opens EpixNet.*approval prompt.*wildcard network access/);
   assert.deepEqual(await page.evaluate(() => calls.filter(c => c.cmd.startsWith("evx"))), []);
   await frame.locator("#guide").click();
   await frame.locator("dialog").waitFor();
-  assert.match(await frame.locator("#boot-hint").innerText(), /wildcard network access/);
   const guide = await frame.locator("dialog").innerText();
+  assert.match(guide, /dashboard.*Actions.*Clone/);
   for (const example of ["ping epix1", "net listen", "net send", "net tcp", "net udp", "net get"]) {
     assert.ok(guide.includes(example));
   }
@@ -77,11 +94,9 @@ test("no startup before wrapper consent, denied and unsupported nodes, clone and
   await page.evaluate(() => { window.grant = { error: "Unsupported host" }; });
   await frame.locator("#boot").click();
   await frame.getByText("Unsupported host").waitFor();
-  await frame.locator("#clone").click();
-  await page.waitForFunction(() => calls.some(c => c.cmd === "siteClone"));
   const calls = await page.evaluate(() => window.calls);
   assert.ok(calls.every(c => c.wrapper_nonce === "test"));
-  assert.deepEqual(calls.find(c => c.cmd === "siteClone").params, { address });
+  assert.ok(!calls.some(c => c.cmd === "siteClone"));
   assert.ok(!calls.some(c => c.cmd === "evxTerminal" || c.cmd === "evxGrant"));
 });
 
@@ -92,7 +107,7 @@ test("terminal transfers ordered input, Ctrl+C, stop and a newly approved restar
   const rows = frame.locator(".xterm-rows");
   await rows.getByText(/root@linux/).waitFor();
   assert.equal(await frame.locator("#status").innerText(), "Running");
-  assert.ok(await frame.locator("#clone").isDisabled());
+  assert.ok(await frame.locator("#boot").isDisabled());
   await page.keyboard.type("uname -a");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+c");
