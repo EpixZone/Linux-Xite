@@ -1,0 +1,40 @@
+{
+  "title": "Linux.epix",
+  "description": "Boot a RISC-V Linux shell in EVX and exchange messages with other Xites on EpixNet.",
+  "cloneable": true,
+  "postmessage_nonce_security": true,
+  "background-color": "#101315",
+  "favicon": "icon.svg",
+  "viewport": "width=device-width, initial-scale=1",
+  "evx": {
+    "version": 1,
+    "programs": {
+      "linux": {
+        "runtime_profile": "wasm-core-v1",
+        "entry": "evx/linux.wasm",
+        "dependencies": ["evx/image-00.bin", "evx/image-01.bin", "evx/image-02.bin", "evx/image-03.bin"],
+        "allow_run_once": true,
+        "capabilities": [
+          {"api": "terminal.io"},
+          {"api": "program.read"},
+          {"api": "network.ping"},
+          {"api": "network.tcp", "destinations": ["*"]},
+          {"api": "network.udp", "destinations": ["*"]},
+          {"api": "network.http", "destinations": ["*"]},
+          {"api": "epix.connect", "destinations": ["*"]}
+        ],
+        "limits": {
+          "memory_bytes": 67108864,
+          "fuel": 300000000000,
+          "host_calls": 16000,
+          "storage_bytes": 0,
+          "wall_seconds": 300,
+          "host_call_seconds": 5,
+          "process_cpu_seconds": 60,
+          "process_rss_bytes": 536870912
+        }
+      }
+    }
+  },
+  "files": {}
+}

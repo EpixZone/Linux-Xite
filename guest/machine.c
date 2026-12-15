@@ -1,0 +1,233 @@
+// RV32 no-MMU machine for EVX. No WASI, host filesystem or native sockets.
+#include "dtb.h"
+#include "ping.h"
+
+static uint32_t read_device(uint32_t addr);
+static void write_device(uint32_t addr, uint32_t value);
+
+#define MINI_RV32_RAM_SIZE RAM_SIZE
+#define MINIRV32_IMPLEMENTATION
+#define MINIRV32_HANDLE_MEM_LOAD_CONTROL(addr, value) value = read_device(addr)
+#define MINIRV32_HANDLE_MEM_STORE_CONTROL(addr, value)  \
+    if ((addr) == 0x11100000) return (value);          \
+    write_device((addr), (value))
+#include "mini-rv32ima.h"
+
+__attribute__((import_module("evx"), import_name("call")))
+extern int call(const char *request, int len, char *response, int capacity);
+
+static struct MiniRV32IMAState cpu;
+static uint8_t ram[RAM_SIZE] __attribute__((aligned(16)));
+static char request[8192], response[4097];
+static const char hex[] = "0123456789abcdef";
+
+static char *append(char *p, const char *text) {
+    while (*text) *p++ = *text++;
+    return p;
+}
+
+static char *decimal(char *p, unsigned n) {
+    if (n >= 10) p = decimal(p, n / 10);
+    *p++ = '0' + n % 10;
+    return p;
+}
+
+// EVX emits compact JSON. Only consume the broker's fixed keys, decimal
+// counters and bounded base64/hex strings. Never forward guest JSON.
+static const char *field(const char *key) {
+    for (const char *p = response; *p; p++) {
+        int i = 0;
+        while (key[i] && p[i] == key[i]) i++;
+        if (!key[i]) return p + i;
+    }
+    return 0;
+}
+
+static int exchange(char *end) {
+    int n = call(request, end - request, response, sizeof response - 1);
+    if (n <= 0 || n >= (int)sizeof response) {
+        response[0] = 0;
+        return 0;
+    }
+    response[n] = 0;
+    return field("\"ok\":true") != 0;
+}
+
+static int base64_digit(char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static int decode_data(uint8_t *out, unsigned capacity) {
+    const char *p = field("\"data_b64\":\"");
+    if (!p) return -1;
+    unsigned bits = 0, value = 0, size = 0;
+    while (*p != '"' && *p != '=') {
+        int d = base64_digit(*p++);
+        if (d < 0) return -1;
+        value = (value << 6) | d;
+        bits += 6;
+        if (bits >= 8) {
+            if (size >= capacity) return -1;
+            bits -= 8;
+            out[size++] = value >> bits;
+        }
+    }
+    return size;
+}
+
+static int load_image(void) {
+    unsigned offset = 0;
+    for (;;) {
+        char *end = append(request, "{\"op\":\"program.read\",\"offset\":");
+        end = decimal(end, offset);
+        if (!exchange(append(end, "}"))) return 0;
+        int n = decode_data(ram + offset, RAM_SIZE - 4096 - offset);
+        if (n < 0) return 0;
+        offset += n;
+        if (n < 3000) return offset != 0;
+    }
+}
+
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static uint8_t input[32768], output[3000];
+static unsigned head, tail, pending;
+static int closed;
+
+static void terminal(unsigned wait_ms) {
+    if (closed) return;
+    char *end = append(request, "{\"op\":\"terminal.io\",\"output\":\"");
+    for (unsigned i = 0; i < pending; i++) {
+        *end++ = hex[output[i] >> 4];
+        *end++ = hex[output[i] & 15];
+    }
+    pending = 0;
+    end = decimal(append(end, "\",\"wait_ms\":"), wait_ms);
+    if (!exchange(append(end, "}"))) {
+        closed = 1;
+        return;
+    }
+    const char *p = field("\"input\":\"");
+    if (!p) {
+        closed = 1;
+        return;
+    }
+    while (*p != '"') {
+        int hi = hex_digit(*p++);
+        int lo = hi < 0 ? -1 : hex_digit(*p++);
+        if (lo < 0 || tail - head == sizeof input) {
+            closed = 1;
+            return;
+        }
+        input[tail++ % sizeof input] = (hi << 4) | lo;
+    }
+}
+
+static void broker_error(char error[161]) {
+    const char *text = field("\"error\":\"");
+    if (!text) return;
+    unsigned i = 0;
+    while (i < 160 && text[i] >= ' ' && text[i] <= '~' &&
+           text[i] != '"' && text[i] != '\\') {
+        error[i] = text[i];
+        i++;
+    }
+    error[i] = 0;
+}
+
+#include "network.h"
+
+static void ping_device(uint32_t addr) {
+    unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
+    if ((offset & 3) || offset > RAM_SIZE - sizeof(struct Echo)) return;
+    struct Echo *msg = (struct Echo *)(ram + offset);
+    unsigned i = 0;
+    while (i < sizeof msg->host && host_char(msg->host[i])) i++;
+    if (!i || i == sizeof msg->host || msg->host[i]) return;
+
+    if (pending) terminal(0);
+    if (closed) return;
+    char *end = append(request, "{\"op\":\"network.ping\",\"host\":\"");
+    end = append(end, msg->host);
+    if (!exchange(append(end, "\"}"))) {
+        broker_error(msg->error);
+        return;
+    }
+    const char *p = field("\"micros\":");
+    if (!p || *p < '0' || *p > '9') return;
+    unsigned micros = 0;
+    while (*p >= '0' && *p <= '9') micros = micros * 10 + (*p++ - '0');
+    msg->micros = micros;
+}
+
+static uint8_t line_control;
+static int uart_ready;
+
+static uint32_t read_device(uint32_t addr) {
+    switch (addr) {
+        case 0x10000000:
+            // Keep typeahead queued while Linux probes the UART at boot.
+            if (!uart_ready || (line_control & 0x80) || head == tail) return 0;
+            return input[head++ % sizeof input];
+        case 0x10000003: return line_control;
+        case 0x10000005: return 0x60 | (uart_ready && head != tail);
+        case 0x1100bff8: return cpu.timerl;
+        case 0x1100bffc: return cpu.timerh;
+        default: return 0;
+    }
+}
+
+static void write_device(uint32_t addr, uint32_t value) {
+    switch (addr) {
+        case 0x10000000:
+            // With the 16550 divisor latch selected, the data register sets baud.
+            if (!(line_control & 0x80) && !closed) {
+                uart_ready = 1;
+                output[pending++] = value;
+                if (pending == sizeof output) terminal(0);
+            }
+            break;
+        case 0x10000003: line_control = value; break;
+        case 0x11004000: cpu.timermatchl = value; break;
+        case 0x11004004: cpu.timermatchh = value; break;
+        case PING_DEVICE: ping_device(value); break;
+        case NET_DEVICE: network_device(value); break;
+    }
+}
+
+int run(void) {
+    if (!load_image()) return 1;
+    unsigned dtb_offset = RAM_SIZE - sizeof dtb;
+    __builtin_memcpy(ram + dtb_offset, dtb, sizeof dtb);
+    cpu.pc = MINIRV32_RAM_IMAGE_OFFSET;
+    cpu.regs[11] = cpu.pc + dtb_offset;
+    cpu.extraflags = 3; // boot in machine mode
+
+    // Run at 32 instructions per virtual microsecond. While the hart waits
+    // for interrupts, advance the timer and let EVX sleep until a key arrives.
+    unsigned elapsed = 0, last_io = 0;
+    while (!closed) {
+        int status = MiniRV32IMAStep(&cpu, ram, 0, elapsed, 1024);
+        elapsed = 32;
+        if (status == 1) elapsed = 1000;
+        else if (status != 0) {
+            if (pending) terminal(0);
+            return status == 0x5555 || status == 0x7777 ? 0 : 2;
+        }
+        if (cpu.timerl - last_io >= 100000 ||
+            (pending && (status == 1 || cpu.timerl - last_io >= 8000))) {
+            terminal((status == 1 && !pending && head == tail) ? 100 : 0);
+            last_io = cpu.timerl;
+        }
+    }
+    return 0;
+}
