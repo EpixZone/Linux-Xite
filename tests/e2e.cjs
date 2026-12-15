@@ -99,10 +99,16 @@ async function shot(node, name) {
 
 async function boot(node, choice) {
   const {page, frame} = node;
+  await page.bringToFront();
   await frame.locator("#boot:visible, #restart:visible").click();
   const button = page.locator(".button-choice-" + choice + ":visible").last();
   await button.waitFor();
-  assert.match(await page.locator("body").innerText(), /Wildcard network access/);
+  const prompt = await page.locator("body").innerText();
+  assert.match(prompt, /Wildcard network access/);
+  if (choice === "start") {
+    assert.match(prompt, /125 s of run time/);
+    assert.doesNotMatch(prompt, /Enable and start/);
+  }
   // The trusted wrapper blocks accidental approvals for the first 500ms.
   await delay(700);
   if (choice === "deny") await shot(node, "approval");
@@ -143,13 +149,16 @@ async function run() {
   }
   const owner = await start("owner", [bundle]);
   await shot(owner, "welcome");
-  await owner.frame.locator("#clone").click();
+  await owner.frame.getByRole("button", { name: /Clone/ }).click();
   await owner.page.getByText("Create xite", {exact:true}).click();
   await owner.page.waitForURL(url => !url.pathname.includes(starter) && /epix1/.test(url.pathname));
   await owner.frame.locator("#boot:enabled").waitFor();
   const clone = await owner.frame.locator("#address").innerText();
   assert.match(clone, /^epix1[a-z0-9]{38}$/);
   assert.notEqual(clone, starter);
+  assert.equal(await owner.frame.locator("#label").innerText(), "Your clone address");
+  assert.match(await owner.frame.locator("#boot-hint").innerText(), /Bookmark/);
+  await shot(owner, "clone");
   console.log("Created clone", clone);
   const publicZip = join(root, clone + ".zip");
   execFileSync("/usr/bin/zip", ["-qr", publicZip, clone], { cwd: join(owner.profile, "data") });
@@ -158,6 +167,22 @@ async function run() {
   await boot(client, "deny");
   assert.equal(admin(client, starter, "evxStatus").run_count, 0);
   await boot(owner, "enable");
+  // A new clone should be ready for typing without a click to focus the shell.
+  await owner.page.keyboard.type("uname -sr");
+  await owner.page.keyboard.press("Enter");
+  await owner.frame.locator(".xterm-rows").getByText(/^Linux 6.1.14$/).first().waitFor();
+  await owner.frame.getByRole("button", { name: "Stop", exact: true }).click();
+  await owner.frame.locator("#restart").waitFor();
+
+  // Return through the clone's bookmark. Confirm the operator's limit
+  // survives the next boot and the existing grant still permits ping.
+  const limits = admin(owner, clone, "evxStatus").grant.limits;
+  admin(owner, clone, "evxSetLimits", {limits: {...limits, wall_seconds: 125}});
+  await owner.page.reload();
+  await owner.frame.locator("#boot:enabled").waitFor();
+  assert.equal(await owner.frame.locator("#address").innerText(), clone);
+  await boot(owner, "start");
+  assert.equal(admin(owner, clone, "evxStatus").grant.limits.wall_seconds, 125);
   await boot(client, "once");
   assert.equal(admin(client, starter, "evxStatus").grant, null);
   await command(client, "uname -a", /Linux linux 6.1.14/);

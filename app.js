@@ -212,6 +212,12 @@
       const address = site.content?.address || site.address;
       if (!addressPattern.test(address)) throw new Error("Missing EpixNet Xite address.");
       el("address").textContent = address;
+      const owned = site.settings?.own === true && site.privatekey === true;
+      el("label").textContent = owned ? "Your clone address" : "Xite address";
+      el("headline").textContent = owned ? "Your Linux clone is ready" : "Linux in EVX";
+      el("boot-hint").textContent = owned
+        ? "Bookmark this page to return to your clone."
+        : "Review EVX resources and wildcard ping access before boot.";
       command = cmd;
       controls();
       message();

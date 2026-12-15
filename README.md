@@ -4,7 +4,30 @@ Boot a disposable RISC-V Linux machine in an EpixNet Xite. The terminal
 connects to the guest's serial port. Linux 6.1.14 runs BusyBox 1.36.0
 with 32 MiB of guest RAM. The shell has root access inside this machine.
 
-## Build and run
+## Start from EpixNet
+
+Open the signed Linux.epix starter in an updated desktop node. You can
+choose **Boot Linux** immediately to try the shell. To give your machine
+its own address for incoming pings, use these steps.
+
+1. Choose **Clone Xite**, then confirm **Create xite** in EpixNet.
+2. The tab opens your clone automatically. Bookmark that page so you can
+   return to the same address without cloning again.
+3. Choose **Boot Linux** and review the limits and wildcard ping access.
+   Choose **Enable and start** to remember your permissions, or **Allow
+   once** for a single boot.
+4. Type `uname -sr` when the prompt appears. Use `poweroff` to shut down.
+
+After enabling EVX, reopen the bookmark, choose **Boot Linux** and
+confirm **Start session**. This keeps your saved limits. Each boot gives
+you a fresh filesystem. Keep the node profile to retain the clone key.
+
+See the [clone page](docs/clone.png) and [returning session prompt](docs/start-session.png).
+
+The steps above run inside EpixNet. The launcher below is optional and
+uses a separate profile for local development.
+
+## Build and run from source
 
 Use a Linux desktop with the [interactive EVX changes in EpixNet PR #850](https://github.com/EpixZone/EpixNet/pull/850).
 Older nodes lack the terminal, signed image reads and ping capabilities.
@@ -55,7 +78,7 @@ Press Ctrl+C in the launcher window to shut down the node.
 2. Review the terminal, wildcard ping and session limits in the node's
    approval dialog. **Allow once** covers this session. **Enable and start**
    saves permission for that publisher. **Deny** leaves Linux stopped.
-3. Click the terminal and try the commands below. Press Ctrl+C to interrupt
+3. Type the commands below at the prompt. Press Ctrl+C to interrupt
    a command. Use **Stop** or `poweroff` to finish.
 
 ```sh
@@ -115,14 +138,15 @@ make -C guest test
 
 The following Linux test uses two disposable nodes, Chromium and real
 EVX workers. It creates a clone through the UI and supplies a known
-loopback peer for encrypted EDX. It checks consent, shell I/O, IPv4,
+loopback peer for encrypted EDX. It checks consent, immediate keyboard
+input, returning to the same clone with a saved time limit, IPv4 and
 IPv6, clone replies, LAN refusal, Ctrl+C, revocation and a fresh boot.
 The ping group change is confined to the temporary network namespace.
 Run this on a host that allows unprivileged user and network namespaces.
 
 ```sh
-set -- dist/epix1*.zip
-bundle="$1"  # Or use the exact ZIP path printed by the build.
+bundle=$(find dist -maxdepth 1 -type f -name 'epix1*.zip' -print -quit)
+# If you have multiple builds, set bundle to the ZIP you want to test.
 unshare -Urn bash -ec '
   ip link set lo up
   echo "0 0" > /proc/sys/net/ipv4/ping_group_range
