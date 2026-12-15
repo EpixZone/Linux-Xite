@@ -44,5 +44,6 @@ if [[ ! -e "$profile/data/$address" ]]; then
 fi
 "${node[@]}" siteVerify "$address"
 export EPIX_HEADLESS=1 EPIX_UI_ADDR="127.0.0.1:$port"
-printf 'Profile %s\nOpen http://%s/%s/\n' "$profile" "$EPIX_UI_ADDR" "$address"
+# The browser and node communicate over the local loopback interface.
+printf 'Profile %s\nOpen http://127.0.0.1:%s/%s/\n' "$profile" "$port" "$address"
 exec "${node[@]}" "$address"
