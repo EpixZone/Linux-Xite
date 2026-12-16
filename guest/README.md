@@ -16,8 +16,8 @@ Clang and LLD 21.1.8 produced these checksums.
 
 | File | SHA-256 |
 | --- | --- |
-| build/linux.wasm | df3f1c4a7b90e54446e432d4f0abea37d3c883750ebab3c0aa74feb6001cbfcd |
-| build/Image | 28c59e1e80d404e2d82e5e3eb0da7277a7d0a2bd1bfb1b22173e2e866c300dd4 |
+| build/linux.wasm | 5d1632da2312c22444fb5fbe89732644b32c0901f533fae86d29dec9513d9dea |
+| build/Image | 85380f3ecbb72f6c0b66df5aba5083a1dfbc974a24ef82ea5633b1bb4b8fb509 |
 
 ## How it runs
 
@@ -27,11 +27,14 @@ RAM. The only imported function is `evx.call`. The signed dependencies, read
 in order with `program.read`, contain the kernel and its initramfs. The guest
 starts Linux in machine mode with a device tree and boots a BusyBox shell on
 `/dev/ttyS0`. The shell runs as root inside the emulated machine. The guest
-has no MMU, no persistent disk and no host filesystem mounts.
+has no MMU and no host filesystem mounts.
 
 `terminal.io` carries serial bytes. The clock advances in simulated time, so
 the guest's clock can drift. Idle waits yield to the EVX broker. Stop the
-session with `poweroff` or the Xite's stop control. All changes are lost.
+session with `poweroff` or the Xite's stop control. Temporary sessions
+discard their files. The storage device saves a bounded archive of `/root`
+for approved persistent sessions. A guest monitor saves periodically and
+requests a clean poweroff when the user selects **Stop**.
 For wide or narrow terminals, set the guest dimensions with
 `stty rows 24 cols 80`, replacing the numbers as needed.
 

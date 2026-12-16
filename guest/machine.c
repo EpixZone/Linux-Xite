@@ -1,6 +1,7 @@
 // RV32 no-MMU machine for EVX. No WASI, host filesystem or native sockets.
 #include "dtb.h"
 #include "ping.h"
+#include "storage.h"
 
 static uint32_t read_device(uint32_t addr);
 static void write_device(uint32_t addr, uint32_t value);
@@ -169,6 +170,49 @@ static void ping_device(uint32_t addr) {
     msg->micros = micros;
 }
 
+static void storage_device(uint32_t addr) {
+    unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
+    if ((offset & 3) || offset > RAM_SIZE - sizeof(struct StorageTransfer)) return;
+    struct StorageTransfer *msg = (struct StorageTransfer *)(ram + offset);
+    msg->result = -1;
+    char *end = append(request, "{\"op\":\"terminal.storage\",\"operation\":{\"action\":\"");
+    switch (msg->action) {
+        case STORAGE_STATUS: end = append(end, "status\""); break;
+        case STORAGE_READ:
+            end = decimal(append(end, "read\",\"offset\":"), msg->offset);
+            break;
+        case STORAGE_BEGIN: end = append(end, "begin\""); break;
+        case STORAGE_APPEND:
+            if (msg->size > STORAGE_CHUNK) return;
+            end = decimal(append(end, "append\",\"offset\":"), msg->offset);
+            end = append(end, ",\"data_b64\":\"");
+            for (unsigned i = 0; i < msg->size; i += 3) {
+                static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                unsigned a = msg->data[i];
+                unsigned b = i + 1 < msg->size ? msg->data[i + 1] : 0;
+                unsigned c = i + 2 < msg->size ? msg->data[i + 2] : 0;
+                *end++ = alphabet[a >> 2];
+                *end++ = alphabet[((a & 3) << 4) | (b >> 4)];
+                *end++ = i + 1 < msg->size ? alphabet[((b & 15) << 2) | (c >> 6)] : '=';
+                *end++ = i + 2 < msg->size ? alphabet[c & 63] : '=';
+            }
+            *end++ = '"';
+            break;
+        case STORAGE_COMMIT:
+            end = decimal(append(end, "commit\",\"bytes\":"), msg->offset);
+            break;
+        default: return;
+    }
+    if (!exchange(append(end, "}}"))) return;
+    if (msg->action == STORAGE_STATUS) {
+        msg->result = (field("\"enabled\":true") ? 1 : 0) | (field("\"shutdown\":true") ? 2 : 0);
+    } else if (msg->action == STORAGE_READ) {
+        msg->result = decode_data(msg->data, STORAGE_CHUNK);
+    } else {
+        msg->result = msg->action == STORAGE_APPEND ? (int)msg->size : 0;
+    }
+}
+
 static uint8_t line_control;
 static int uart_ready;
 
@@ -201,6 +245,7 @@ static void write_device(uint32_t addr, uint32_t value) {
         case 0x11004004: cpu.timermatchh = value; break;
         case PING_DEVICE: ping_device(value); break;
         case NET_DEVICE: network_device(value); break;
+        case STORAGE_DEVICE: storage_device(value); break;
     }
 }
 

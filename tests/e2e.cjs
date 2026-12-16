@@ -105,27 +105,33 @@ async function boot(node, choice) {
   const {page, frame} = node;
   await page.bringToFront();
   await frame.locator("#boot:visible, #restart:visible").click();
-  const button = page.locator(".button-choice-" + choice + ":visible").last();
-  await button.waitFor();
-  const prompt = await page.locator("body").innerText();
-  for (const scope of ["ping", "TCP", "UDP", "HTTP and HTTPS", "EpixNet peer messages"]) {
-    assert.ok(prompt.includes("Wildcard network access (*) for " + scope), "Missing consent for " + scope);
-  }
-  if (choice === "start") {
-    assert.match(prompt, /125 s of run time/);
-    assert.doesNotMatch(prompt, /Enable and start/);
-  }
-  // The trusted wrapper blocks accidental approvals for the first 500ms.
-  await delay(700);
-  if (choice === "deny") await shot(node, "approval");
-  if (choice === "start") await shot(node, "start-session");
-  await button.click();
-  if (choice === "deny") {
-    await frame.getByText(/Boot cancelled/).waitFor();
-    return;
+  if (choice !== "saved") {
+    const button = page.locator(".button-choice-" + choice + ":visible").last();
+    await button.waitFor();
+    const prompt = await page.locator("body").innerText();
+    for (const scope of ["ping", "TCP", "UDP", "HTTP and HTTPS", "EpixNet peer messages"]) {
+      assert.ok(prompt.includes("Wildcard network access (*) for " + scope), "Missing consent for " + scope);
+    }
+    if (await frame.locator("#runtime").inputValue() === "infinite") {
+      assert.match(prompt, /No wall-clock limit/);
+    }
+    if (await frame.locator("#storage").inputValue() === "persistent") {
+      assert.match(prompt, /2 MiB of persistent terminal storage/);
+    }
+    // The trusted wrapper blocks accidental approvals for the first 500ms.
+    await delay(700);
+    if (choice === "deny") await shot(node, "approval");
+    await button.click();
+    if (choice === "deny") {
+      await frame.getByText(/Boot cancelled/).waitFor();
+      return;
+    }
   }
   await frame.getByText("Running", {exact:true}).waitFor({timeout:30000});
   await frame.locator(".xterm-rows").getByText(/root@linux/).first().waitFor({timeout:30000});
+  if (choice === "saved") {
+    assert.equal(await page.locator(".button-choice-start:visible, .button-choice-enable:visible").count(), 0);
+  }
   console.log(choice, "booted Linux");
 }
 
@@ -149,9 +155,10 @@ async function createClone(node) {
   assert.notEqual(address, starter);
   await node.page.goto("http://127.0.0.1:" + node.ui + "/" + address + "/");
   await node.frame.locator("#boot:enabled").waitFor();
-  assert.equal(await node.frame.locator("#address").innerText(), address);
-  assert.equal(await node.frame.locator("#label").innerText(), "Your clone address");
-  assert.match(await node.frame.locator("#boot-hint").innerText(), /Bookmark/);
+  assert.equal(await node.frame.locator("#copy").getAttribute("data-address"), address);
+  assert.equal(await node.frame.locator("#headline").innerText(), "Linux on EpixNet");
+  assert.equal(await node.frame.locator("#boot-hint").innerText(),
+    "EpixNet asks for approval when Linux needs new EVX permissions.");
   console.log("Created clone", address);
   return address;
 }
@@ -234,17 +241,23 @@ async function run() {
   await owner.page.keyboard.type("uname -sr");
   await owner.page.keyboard.press("Enter");
   await owner.frame.locator(".xterm-rows").getByText(/^Linux 6.1.14$/).first().waitFor();
+  await command(owner, "echo before-refresh > /tmp/resume-test && echo terminal-checkpoint", /^terminal-checkpoint$/);
+  const beforeRefresh = admin(owner, clone, "evxStatus").run_count;
+  await owner.page.reload();
+  await owner.frame.getByText("Running", {exact:true}).waitFor({timeout:30000});
+  await owner.frame.locator(".xterm-rows").getByText(/^terminal-checkpoint$/).first().waitFor();
+  await command(owner, "cat /tmp/resume-test", /^before-refresh$/);
+  assert.equal(admin(owner, clone, "evxStatus").run_count, beforeRefresh);
   await owner.frame.getByRole("button", { name: "Stop", exact: true }).click();
   await owner.frame.locator("#restart").waitFor();
 
-  // Return through the clone's bookmark. Confirm the operator's limit
-  // survives the next boot and the existing grant still permits ping.
+  // Confirm the operator's saved limit survives a new boot without a prompt.
   const limits = admin(owner, clone, "evxStatus").grant.limits;
   admin(owner, clone, "evxSetLimits", {limits: {...limits, wall_seconds: 125}});
   await owner.page.reload();
   await owner.frame.locator("#boot:enabled").waitFor();
-  assert.equal(await owner.frame.locator("#address").innerText(), clone);
-  await boot(owner, "start");
+  assert.equal(await owner.frame.locator("#copy").getAttribute("data-address"), clone);
+  await boot(owner, "saved");
   assert.equal(admin(owner, clone, "evxStatus").grant.limits.wall_seconds, 125);
   await boot(client, "once");
   assert.equal(admin(client, sender, "evxStatus").grant, null);
@@ -270,7 +283,7 @@ async function run() {
   await command(client, "echo $((6*7))", /^42$/);
   admin(owner, clone, "evxRevoke");
   await owner.frame.locator("#restart").waitFor();
-  await command(client, "ping " + clone, /ping timed out|No authenticated reply/);
+  await command(client, "ping " + clone, /ping: (?:network call timed out|ping timed out|No authenticated reply)/);
   await command(client, "net send " + clone + " after-stop", /no authenticated EpixNet listener|network call timed out|exchange timed out/);
   await client.frame.locator("#stop").click();
   await client.frame.locator("#restart").waitFor();
@@ -284,6 +297,36 @@ async function run() {
   assert.equal(status.runs[0].status, "ok");
   assert.ok(!JSON.stringify(status).includes("/root/evx-test"));
   console.log("PASS. Consent, clones, shell, ping, peer messages, local network refusal, revocation and reboot.");
+
+  await client.frame.locator("#runtime").selectOption("infinite");
+  await client.frame.locator("#storage").selectOption("persistent");
+  await boot(client, "enable");
+  assert.ok(await client.frame.locator("#runtime").isDisabled());
+  assert.ok(await client.frame.locator("#storage").isDisabled());
+  assert.ok(await client.frame.locator("#remaining").isHidden());
+  await command(client, "mkdir -p notes && echo saved > notes/proof && cat notes/proof", /^saved$/);
+  if (process.env.EPIX_STORAGE_STRESS) {
+    await command(client, "dd if=/dev/zero of=notes/bytes bs=1024 count=1024 && wc -c < notes/bytes", /^1048576$/);
+  }
+  await client.frame.locator("#stop").click();
+  await client.frame.locator("#restart").waitFor();
+  const savedLimits = admin(client, sender, "evxStatus").grant.limits;
+  admin(client, sender, "evxSetLimits", {limits: {...savedLimits, wall_seconds: 2, host_call_seconds: 1}});
+  await boot(client, "saved");
+  await delay(2600);
+  await command(client, "cat notes/proof", /^saved$/);
+  if (process.env.EPIX_STORAGE_STRESS) {
+    await command(client, "wc -c < notes/bytes", /^1048576$/);
+  }
+  await command(client, "poweroff", /poweroff/);
+  await client.frame.locator("#restart").waitFor();
+
+  await client.frame.locator("#storage").selectOption("temporary");
+  await boot(client, "saved");
+  await command(client, "test ! -e notes/proof && echo fresh", /^fresh$/);
+  await client.frame.locator("#stop").click();
+  await client.frame.locator("#restart").waitFor();
+  console.log("PASS. Refresh resumes the running guest, saved grants skip the prompt, and storage settings work across boots.");
 }
 
 run().catch(async error => {

@@ -54,7 +54,7 @@ def read_entry(image, pos):
     return pos, fields, name, data
 
 
-def initramfs(image, ping, net):
+def initramfs(image, ping, net, storage):
     # Edit the uncompressed newc records in place in the kernel's initramfs
     # section. Do not extract archive paths, device nodes or symlinks onto disk.
     changes = {
@@ -66,7 +66,10 @@ def initramfs(image, ping, net):
             b"::sysinit:/bin/mkdir -p /dev/pts /dev/shm\n"
             b"::sysinit:/bin/mount -a\n"
             b"::sysinit:/bin/hostname -F /etc/hostname\n"
+            b"::sysinit:/bin/epix-storage restore\n"
+            b"::once:/bin/sh /etc/epix-storage-monitor\n"
             b"ttyS0::respawn:/bin/sh -l\n"
+            b"::shutdown:/bin/epix-storage save\n"
             b"::shutdown:/bin/sync\n"
         ),
         b"etc/profile": (
@@ -76,6 +79,18 @@ def initramfs(image, ping, net):
             b"echo Linux.epix\n"
             b"uname -srmo\n"
         ),
+    }
+    additions = {
+        b"bin/epix-storage": (0o100755, storage),
+        b"etc/epix-storage-monitor": (0o100644,
+            b"/bin/epix-storage enabled || exit 0\n"
+            b"ticks=0\n"
+            b"while :; do\n"
+            b"    if /bin/epix-storage stopping; then /sbin/poweroff; exit; fi\n"
+            b"    sleep 1\n"
+            b"    ticks=$((ticks+1))\n"
+            b"    if [ \"$ticks\" -ge 15 ]; then /bin/epix-storage save; ticks=0; fi\n"
+            b"done\n"),
     }
     pos = INITRAMFS
     archive = bytearray()
@@ -92,6 +107,11 @@ def initramfs(image, ping, net):
             fields[6] = len(data)
             if name == b"bin/ping":
                 fields[1] = 0o100755
+        if name == b"TRAILER!!!":
+            for inode, (path, (mode, contents)) in enumerate(additions.items(), 0xff00):
+                metadata = [inode, mode, 0, 0, 1, 0, len(contents), 0, 0, 0, 0, len(path) + 1, 0]
+                entry = b"070701" + b"".join(b"%08X" % n for n in metadata)
+                archive += padded(entry + path + b"\x00") + padded(contents)
         header = b"070701" + b"".join(b"%08X" % n for n in fields)
         archive += padded(header + name + b"\x00") + padded(data)
         if name == b"TRAILER!!!":
@@ -116,7 +136,8 @@ def main():
     fetch(IMAGES, ZIP, "add651195348b538c309becb39c5f8ef4f9d15ec275a2954b02016fc38091393")
     with ZipFile(BUILD / ZIP) as archive:
         image = bytearray(archive.read("Image"))
-    initramfs(image, flat((BUILD / "ping.bin").read_bytes()), flat((BUILD / "net.bin").read_bytes()))
+    initramfs(image, flat((BUILD / "ping.bin").read_bytes()), flat((BUILD / "net.bin").read_bytes()),
+              flat((BUILD / "storage.bin").read_bytes()))
     (BUILD / "Image").write_bytes(image)
 
 

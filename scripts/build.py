@@ -35,7 +35,7 @@ def public_files():
     ]:
         files[destination] = read(f"node_modules/@xterm/{package}/{source}")
     for name in ("Makefile", "README.md", "machine.c", "cli.h", "ping.c", "ping.h", "ping.ld",
-                 "net.c", "net.h", "network.h", "image.py", "smoke.mjs"):
+                 "net.c", "net.h", "network.h", "storage.c", "storage.h", "image.py", "smoke.mjs", "storage-smoke.mjs"):
         files[f"guest/{name}"] = read(f"guest/{name}")
     notices = ROOT / "guest/licenses"
     if not notices.is_dir() or not any(notices.iterdir()):

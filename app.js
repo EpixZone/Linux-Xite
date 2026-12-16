@@ -21,7 +21,7 @@
     return { version, older };
   }
 
-  function showCompatibility(server, owned) {
+  function showCompatibility(server) {
     const info = checkVersion(server?.version);
     const popup = el("upgrade");
     const hint = el("boot-hint");
@@ -37,8 +37,8 @@
     upgradeRequired = false;
     if (popup.open) popup.close();
     const notice = info ? "" : `Couldn’t verify the version. Linux.epix requires ${requirement}. `;
-    hint.textContent = notice + (owned ? "Bookmark this clone. " : "") +
-      "Boot Linux opens EpixNet’s approval prompt for EVX resources and wildcard network access.";
+    hint.textContent = notice +
+      "EpixNet asks for approval when Linux needs new EVX permissions.";
   }
 
   function message(text = "") {
@@ -46,11 +46,26 @@
     el("message").hidden = !text;
   }
 
+  function updateSessionDescription() {
+    const infinite = el("runtime").value === "infinite";
+    const persistent = el("storage").value === "persistent";
+    const runtime = infinite ? "Boot a BusyBox shell without a time limit. EVX resource limits still apply."
+      : "Boot a BusyBox shell for up to 5 minutes.";
+    const storage = persistent ? "Files in /root stay for the next persistent session. Other files are temporary."
+      : "Files disappear when the session ends.";
+    el("runtime-description").textContent = runtime;
+    el("storage-description").textContent = storage;
+    el("next-session-description").textContent = runtime + " " + storage;
+  }
+
   function controls() {
     const busy = Boolean(awaitingApproval || session || !command || upgradeRequired);
     el("boot").disabled = el("restart").disabled = busy;
+    el("runtime").disabled = el("storage").disabled = busy;
+    el("next-session-description").hidden = !terminal || Boolean(session);
     el("copy").disabled = !command;
-    el("stop").hidden = el("remaining").hidden = el("keys").hidden = !session;
+    el("stop").hidden = el("keys").hidden = !session;
+    el("remaining").hidden = !session || session.unlimited;
     el("stop").disabled = Boolean(session?.stopping);
     el("welcome").hidden = Boolean(terminal);
     el("terminal").hidden = !terminal;
@@ -128,10 +143,31 @@
       }
     } catch (error) {
       if (session === current && !current.stopping) {
-        command("evxTerminal", { terminal: current.id, input: "", stop: true }).catch(() => {});
         finish(error.message);
       }
     }
+  }
+
+  function attach(info) {
+    const unlimited = info.unlimited_runtime === true;
+    session = { id: info.terminal, input: "", stopping: false, unlimited };
+    el("runtime").value = unlimited ? "infinite" : "timed";
+    el("storage").value = info.persistent_storage === true ? "persistent" : "temporary";
+    updateSessionDescription();
+    if (!unlimited) {
+      const end = performance.now() + info.wall_seconds * 1000;
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+        el("remaining").textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+        el("remaining").classList.toggle("ending", left < 30);
+      };
+      tick();
+      session.clock = setInterval(tick, 1000);
+    }
+    el("status").textContent = info.output ? "Running" : "Booting";
+    openTerminal();
+    if (info.output) terminal.write(info.output);
+    void poll(session);
   }
 
   async function boot() {
@@ -140,23 +176,32 @@
     message();
     controls();
     try {
-      const grant = await command("evxRequest", { program: "linux" });
+      const options = {
+        unlimited_runtime: el("runtime").value === "infinite",
+        persistent_storage: el("storage").value === "persistent"
+      };
+      const request = {
+        program: options.persistent_storage ? "linux-persistent" : "linux",
+        boot_intent: true
+      };
+      if (options.unlimited_runtime || options.persistent_storage) {
+        const inspection = await command("evxInspect");
+        if (inspection?.host?.terminal_options !== true) {
+          return message("Update EpixNet to use the selected session options.");
+        }
+        request.terminal_options = options;
+      }
+      const grant = await command("evxRequest", request);
       if (!grant?.granted) return message("Boot cancelled. No terminal was started.");
       if (typeof grant.terminal !== "string" || !grant.terminal) {
         return message("This node did not start a terminal. Check EVX support in EpixNet.");
       }
-      session = { id: grant.terminal, input: "", stopping: false };
-      const end = performance.now() + grant.wall_seconds * 1000;
-      const tick = () => {
-        const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
-        el("remaining").textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
-        el("remaining").classList.toggle("ending", left < 30);
-      };
-      tick();
-      session.clock = setInterval(tick, 1000);
-      el("status").textContent = "Booting";
-      openTerminal();
-      void poll(session);
+      if (options.unlimited_runtime !== (grant.unlimited_runtime === true) ||
+          options.persistent_storage !== (grant.persistent_storage === true)) {
+        await command("evxTerminal", { terminal: grant.terminal, input: "", stop: true });
+        return message("EpixNet did not start Linux with the selected settings.");
+      }
+      attach(grant);
     } catch (error) {
       if (session) await stop();
       message(error.message);
@@ -180,9 +225,9 @@
     }
   }
 
+  el("runtime").onchange = el("storage").onchange = updateSessionDescription;
   el("boot").onclick = el("restart").onclick = boot;
   el("stop").onclick = stop;
-  addEventListener("pagehide", stop);
   el("terminal").onclick = () => terminal.focus();
   el("keys").onclick = event => {
     const key = event.target.dataset.key;
@@ -205,19 +250,18 @@
   el("close-upgrade").onclick = () => el("upgrade").close();
   let copiedTimer;
   el("copy").onclick = async () => {
-    const address = el("address");
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(address.textContent);
-      copied = true;
-    } catch {
-      // The wrapper may not delegate clipboard-write to an isolated frame.
-      const selection = getSelection();
-      selection.selectAllChildren(address);
-    }
-    el("copied").textContent = copied ? "Copied" : "Selected for copying";
+    const address = el("copy").dataset.address;
+    const output = el("copied");
+    if (!address) return;
     clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => { el("copied").textContent = ""; }, 2200);
+    try {
+      await navigator.clipboard.writeText(address);
+      output.textContent = "Copied";
+      copiedTimer = setTimeout(() => { output.textContent = ""; }, 2200);
+    } catch {
+      output.textContent = address;
+      getSelection()?.selectAllChildren(output);
+    }
   };
 
   function disconnected(reason) {
@@ -238,14 +282,13 @@
       ]);
       const address = site.content?.address || site.address;
       if (!addressPattern.test(address)) throw new Error("Missing EpixNet Xite address.");
-      el("address").textContent = address;
-      const owned = site.settings?.own === true && site.privatekey === true;
-      el("label").textContent = owned ? "Your clone address" : "Xite address";
-      el("headline").textContent = owned ? "Your Linux clone is ready" : "Linux in EVX";
-      showCompatibility(server, owned);
+      el("copy").dataset.address = address;
+      showCompatibility(server);
+      const existing = upgradeRequired ? null : await cmd("evxResumeTerminal").catch(() => null);
       command = cmd;
       controls();
       message();
+      if (existing?.terminal) attach(existing);
     } catch (error) {
       disconnected(error.message);
     }

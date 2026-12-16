@@ -21,7 +21,7 @@ static void print(const char *s) {
     __asm__ volatile("ecall" : "+r"(fd) : "r"(buf), "r"(size), "r"(nr) : "memory");
 }
 
-static void number(unsigned value, int width) {
+static inline void number(unsigned value, int width) {
     char buf[11];
     int pos = 10;
     buf[pos] = 0;

@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 
 const address = "epix1" + "q".repeat(38);
 
-async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.1" } } = {}) {
+async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.1" }, owned = false } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -25,7 +25,7 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
     return route.fulfill({ path: join(__dirname, "..", assets[file] || file) });
   });
   await page.goto(wrapper + "/");
-  await page.evaluate(({ address, content, server }) => {
+  await page.evaluate(({ address, content, server, owned }) => {
     const frame = document.createElement("iframe");
     frame.style = "height:100vh;width:100%;border:0;display:block";
     frame.sandbox = location.origin === content ? "allow-scripts" : "allow-scripts allow-same-origin";
@@ -40,8 +40,10 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
       calls.push(data);
       switch (cmd) {
         case "innerReady": return send({ cmd: "wrapperOpenedWebsocket" });
-        case "siteInfo": return respond({ content: { address } });
+        case "siteInfo": return respond({ content: { address }, settings: { own: owned }, privatekey: owned });
         case "serverInfo": return respond(window.serverInfo);
+        case "evxInspect": return respond({ host: { terminal_options: true } });
+        case "evxResumeTerminal": return respond(null);
         case "evxRequest":
           booting = true;
           return respond(window.grant || { granted: false });
@@ -54,7 +56,7 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
       }
     });
     document.body.append(frame);
-  }, { address, content, server });
+  }, { address, content, server, owned });
   const frame = page.frameLocator("iframe");
   await frame.locator("#status").filter({ hasText: /Stopped|Offline|Update required/ }).waitFor({ timeout: 5000 });
   const grant = () => page.evaluate(() => { window.grant = { granted: true, terminal: "session", wall_seconds: 300 }; });
@@ -65,11 +67,11 @@ test("Epix Browser connects the isolated content host to its own approval prompt
   const { page, frame } = await open(t, {
     wrapper: `https://${address}.epix`, content: `https://${address}.content.epix`
   });
-  assert.equal(await frame.locator("#address").innerText(), address);
+  assert.equal(await frame.locator("#copy").getAttribute("data-address"), address);
   await frame.locator("#boot").click({ timeout: 3000 });
   await frame.getByText(/Boot cancelled/).waitFor();
   const commands = await page.evaluate(() => calls.map(c => c.cmd));
-  assert.deepEqual(commands.filter(cmd => cmd.startsWith("evx")), ["evxRequest"]);
+  assert.deepEqual(commands.filter(cmd => cmd.startsWith("evx")), ["evxResumeTerminal", "evxRequest"]);
 });
 
 test("an unrelated Epix host cannot receive the nonce or request a boot", async t => {
@@ -127,13 +129,17 @@ test("newer releases and unknown versions never get a false upgrade popup", asyn
 });
 
 test("boot explains consent, handles denial and leaves cloning to the dashboard", async t => {
-  const { page, frame } = await open(t);
-  assert.equal(await frame.locator("#address").innerText(), address);
+  const { page, frame } = await open(t, { owned: true });
+  assert.equal(await frame.locator("#headline").innerText(), "Linux on EpixNet");
+  assert.equal(await frame.locator("#copy").getAttribute("data-address"), address);
   assert.equal(await frame.getByRole("button", { name: /clone/i }).count(), 0);
-  assert.match(await frame.locator("#boot-hint").innerText(), /Boot Linux opens EpixNet.*approval prompt.*wildcard network access/);
-  assert.deepEqual(await page.evaluate(() => calls.filter(c => c.cmd.startsWith("evx"))), []);
+  assert.equal(await frame.locator("#boot-hint").innerText(),
+    "EpixNet asks for approval when Linux needs new EVX permissions.");
+  assert.deepEqual(await page.evaluate(() => calls.filter(c => c.cmd.startsWith("evx") && c.cmd !== "evxResumeTerminal")), []);
   await frame.locator("#guide").click();
   await frame.locator("#network-guide").waitFor();
+  assert.equal(await frame.locator("footer").count(), 0);
+  assert.ok(await frame.getByRole("button", { name: "Copy this Xite address" }).isVisible());
   const guide = await frame.locator("#network-guide").innerText();
   assert.match(guide, /dashboard.*Actions.*Clone/);
   for (const example of ["ping epix1", "net listen", "net send", "net tcp", "net udp", "net get"]) {
@@ -170,10 +176,42 @@ test("terminal transfers ordered input, Ctrl+C, stop and a newly approved restar
   await frame.getByText("Deadline reached").waitFor();
   await rows.getByText("Goodbye").waitFor();
   const requests = await page.evaluate(() => calls.filter(c => c.cmd.startsWith("evx")));
-  assert.deepEqual(requests.filter(c => c.cmd === "evxRequest").map(c => c.params), [{ program: "linux" }, { program: "linux" }]);
+  assert.deepEqual(requests.filter(c => c.cmd === "evxRequest").map(c => c.params), [{ program: "linux", boot_intent: true }, { program: "linux", boot_intent: true }]);
   const io = requests.filter(c => c.cmd === "evxTerminal");
   assert.equal(io.filter(c => c.params.stop).length, 1);
   assert.ok(io.every(c => c.params.terminal === "session"));
+});
+
+test("session settings describe the chosen mode and stay locked during boot", async t => {
+  const { page, frame } = await open(t);
+  const runtime = frame.locator("#runtime");
+  const storage = frame.locator("#storage");
+  assert.equal(await runtime.inputValue(), "timed");
+  assert.equal(await storage.inputValue(), "temporary");
+  await runtime.selectOption("infinite");
+  await storage.selectOption("persistent");
+  assert.match(await frame.locator("#runtime-description").innerText(), /without a time limit/);
+  assert.match(await frame.locator("#storage-description").innerText(), /Files in \/root stay/);
+  await page.evaluate(() => {
+    window.grant = { granted: true, terminal: "session", unlimited_runtime: true, persistent_storage: true };
+  });
+  await frame.locator("#boot").click();
+  await frame.getByText("Running", {exact:true}).waitFor();
+  assert.ok(await runtime.isDisabled());
+  assert.ok(await storage.isDisabled());
+  assert.ok(await frame.locator("#remaining").isHidden());
+  const request = await page.evaluate(() => calls.find(c => c.cmd === "evxRequest").params);
+  assert.deepEqual(request, {
+    program: "linux-persistent",
+    boot_intent: true,
+    terminal_options: { unlimited_runtime: true, persistent_storage: true }
+  });
+  await frame.locator("#stop").click();
+  await frame.locator("#restart").waitFor();
+  assert.ok(await runtime.isEnabled());
+  assert.ok(await storage.isEnabled());
+  await storage.selectOption("temporary");
+  assert.match(await frame.locator("#next-session-description").innerText(), /Files disappear/);
 });
 
 test("mobile controls, bounded paste and disconnect without replay", async t => {

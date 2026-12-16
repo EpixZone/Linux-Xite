@@ -130,6 +130,8 @@ function exchange(req) {
       return { ok: true, status: 200, data_b64: b64('x'.repeat(2796) + 'body'), truncated: true }
     case 'epix.connect':
       return peerExchange(req)
+    case "terminal.storage":
+      return { ok: true, enabled: false, shutdown: false };
     default:
       assert.fail('Unexpected operation ' + req.op)
   }

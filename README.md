@@ -20,14 +20,23 @@ below the boot button and lets you try starting the session.
    **Enable and start** to remember your permissions.
 3. Type `uname -sr` when the shell appears. Use `poweroff` to shut down.
 
-If you saved your permissions, choose **Boot Linux** and confirm
-**Start session** on your next visit. This keeps your saved limits.
-Each boot gives you a fresh filesystem.
+After **Enable and start**, clicking **Boot Linux** uses your saved grant
+and limits. EpixNet asks again for an expanded permission or expired grant.
+**Allow once** applies to a single boot. Refreshing the Xite reconnects to
+a running shell within 30 seconds. Use **Stop** to end it.
+Choose **5 minutes** or **Infinite** under Runtime. Infinite removes the
+session clock. EVX still enforces CPU, memory, fuel and broker budgets.
+Choose **Temporary** for a fresh filesystem or **Persistent** to keep files
+in `/root` on this node. The two selectors lock while Linux is running.
+Persistent storage holds up to 2 MiB per Xite and saves periodically and
+during a clean shutdown. Put compatible standalone programs under
+`/root/bin` and add that directory to your PATH if you want them to
+survive a reboot.
 
 To receive pings and peer messages at your own address, find Linux.epix
 on the EpixNet dashboard. Open **Actions (⋯)** on its row and choose
-**Clone**. Bookmark the clone that opens and keep the node profile to
-retain its signing key. Boot the clone using the same steps above.
+**Clone**. Keep the node profile to retain the clone’s signing key. Boot
+the clone using the same steps above.
 
 See the [clone page](docs/clone.png) and [returning session prompt](docs/start-session.png).
 
@@ -65,7 +74,8 @@ Each build signs a fresh starter, imports it into an independent profile
 and verifies it. The build discards its temporary signing key. To keep
 the key, append `--data-dir /path/to/new-profile` to the build command.
 Use a new private directory outside this project. The ZIP contains
-only public files. Linux.epix is the Xite title.
+only public files. Import that ZIP to get the guest files and terminal
+assets when setting up the Xite on another node.
 
 If you have a signed starter and matching binaries, skip the build and
 pass its path to `./scripts/start.sh dist/ADDRESS.zip`. Without a path
@@ -97,16 +107,18 @@ ping ::1
 ping one.one.one.one
 ```
 
-Use `poweroff` for a normal guest exit. **Stop** interrupts the worker,
-which EVX records in run history as an execution revocation. The saved
-grant, if any, remains available.
+Use `poweroff` for a normal guest exit. **Stop** requests a clean shutdown
+for persistent sessions and stops temporary sessions immediately. Both
+leave saved approval available.
 
 The Xite can read and send terminal text. Keep secrets out of the shell.
-EVX does not store a transcript in run history. Files disappear on shutdown.
-A session lasts up to five minutes, with 60 CPU seconds, 64 MiB Wasm
+EVX does not store a transcript in run history. With Temporary storage,
+files disappear on shutdown.
+The default session lasts up to five minutes, with 60 CPU seconds, 64 MiB Wasm
 memory, 512 MiB worker memory, 300 billion fuel units and 16,000 host
 calls of up to five seconds each. An earlier resource limit can stop it.
-A disconnected page stops the worker after about 15 seconds.
+Refresh can reconnect within about 30 seconds. A tab that stays disconnected
+passes that deadline and the node shuts down its guest.
 
 See the [approval prompt](docs/approval.png) and [running terminal](docs/terminal.png).
 
@@ -114,8 +126,8 @@ See the [approval prompt](docs/approval.png) and [running terminal](docs/termina
 
 On another node, [clone Linux.epix from the dashboard](#start-from-epixnet),
 boot the clone and approve network access. Leave the Xite serving and the guest
-running. Copy its full `epix1…` address below the terminal. On the first
-node type `ping -c 2 ` followed by that address and press Enter.
+running. Open its **Network guide** and choose **Copy this Xite address**.
+On the first node type `ping -c 2 ` followed by that address and press Enter.
 
 The caller needs a route to the owner. EpixNet checks known peers and
 can look for peers using Epix trackers and the DHT. Discovery can disclose

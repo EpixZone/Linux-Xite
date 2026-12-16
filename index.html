@@ -41,8 +41,9 @@
 
     <section id="welcome" aria-labelledby="headline">
       <img src="penguin.svg" alt="" width="258" height="138">
-      <h2 id="headline">Linux in EVX</h2>
-      <p>Boot a BusyBox shell for up to 5 minutes.<br>Files disappear when the session ends.</p>
+      <h2 id="headline">Linux on EpixNet</h2>
+      <p id="welcome-description"><span id="runtime-description">Boot a BusyBox shell for up to 5 minutes.</span><br>
+        <span id="storage-description">Files disappear when the session ends.</span></p>
       <button id="boot" aria-describedby="boot-hint" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8z" fill="currentColor"/></svg>
         <span>Boot Linux</span>
@@ -60,21 +61,27 @@
       <button data-key="right" aria-label="Right arrow">→</button>
     </div>
     <output id="message" hidden></output>
-    <div class="specs mono">
+    <div class="machine-footer">
+      <div class="specs mono">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 5V2m6 3V2M9 22v-3m6 3v-3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
-      RISC-V 32 <span></span> 32 MiB RAM <span></span> EVX
+        RISC-V 32 <span></span> 32 MiB RAM <span></span> EVX
+      </div>
+      <div id="session-settings">
+        <label for="runtime">Runtime</label>
+        <select id="runtime" aria-describedby="runtime-description" disabled>
+          <option value="timed">5 minutes</option>
+          <option value="infinite">Infinite</option>
+        </select>
+        <label for="storage">Storage</label>
+        <select id="storage" aria-describedby="storage-description" disabled>
+          <option value="temporary">Temporary</option>
+          <option value="persistent">Persistent</option>
+        </select>
+      </div>
+      <output id="next-session-description" aria-live="polite" hidden></output>
     </div>
   </main>
 
-  <footer>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M10.5 8 6 15m7.5-7 4.5 7M8 18h8"/></svg>
-    <span id="label">Xite address</span>
-    <button id="copy" title="Copy Xite address" aria-label="Copy Xite address" disabled>
-      <span id="address" class="mono">Waiting for EpixNet</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V6q0-2 2-2h9"/></svg>
-    </button>
-    <output id="copied"></output>
-  </footer>
 
   <dialog id="upgrade" aria-labelledby="upgrade-title" aria-describedby="upgrade-text">
     <h2 id="upgrade-title">EpixNet update required</h2>
@@ -89,9 +96,13 @@
     <h3>Ping another Xite</h3>
     <ol>
       <li>On the other node, find Linux.epix in the EpixNet dashboard. Open <b>Actions (⋯)</b> and choose <b>Clone</b> to get a unique address.</li>
-      <li>Boot Linux in the clone, approve network access and keep its session running. Copy the address below its terminal.</li>
+      <li>Boot Linux in the clone, approve network access and keep its session running. Open its <b>Network guide</b> to copy the address.</li>
       <li>In this shell, type <code>ping</code>, a space and the other Xite’s address, then press Enter.</li>
     </ol>
+    <div class="guide-address">
+      <button type="button" id="copy" disabled>Copy this Xite address</button>
+      <output id="copied" aria-live="polite"></output>
+    </div>
     <pre>ping epix1…</pre>
     <p>EpixNet checks known peers and tries to discover the clone. Its node signs a reply while the session is running. Ping gives no access to its shell.</p>
     <h3>Exchange a message</h3>
