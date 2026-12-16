@@ -16,16 +16,22 @@ Clang and LLD 21.1.8 produced these checksums.
 
 | File | SHA-256 |
 | --- | --- |
-| build/linux.wasm | 5d1632da2312c22444fb5fbe89732644b32c0901f533fae86d29dec9513d9dea |
-| build/Image | 85380f3ecbb72f6c0b66df5aba5083a1dfbc974a24ef82ea5633b1bb4b8fb509 |
+| build/linux.wasm | 26d7f03f498228f49fb67a221a298e81d146ed87835f3016f66e2da799e76b3c |
+| build/Image | 2a4ff99abd53b8d36e5e5376995055f5a9e6314da5d8a7ca45610400818a3c96 |
 
 ## How it runs
 
 `machine.c` supplies memory, a timer, serial I/O and two network devices to
-the mini-rv32ima RISC-V CPU. EVX boots the Wasm module with 32 MiB of emulated
-RAM. The only imported function is `evx.call`. The signed dependencies, read
-in order with `program.read`, contain the kernel and its initramfs. The guest
-starts Linux in machine mode with a device tree and boots a BusyBox shell on
+the mini-rv32ima RISC-V CPU. The only imported function is `evx.call`.
+The signed dependencies, read in order with `program.read`, contain the
+kernel and its initramfs. The first reply can set `guest_ram_bytes` from
+32 to 128 MiB in whole MiB. The default is 32 MiB. The module grows Wasm
+memory to fit the selected RAM and updates the Linux device tree at boot.
+Allow at least 1 MiB above the guest RAM for the Wasm stack and data.
+Linux reserves part of the guest RAM for the kernel and its own data.
+Check available memory with `cat /proc/meminfo`.
+
+The guest starts Linux in machine mode and boots a BusyBox shell on
 `/dev/ttyS0`. The shell runs as root inside the emulated machine. The guest
 has no MMU and no host filesystem mounts.
 
@@ -33,8 +39,11 @@ has no MMU and no host filesystem mounts.
 the guest's clock can drift. Idle waits yield to the EVX broker. Stop the
 session with `poweroff` or the Xite's stop control. Temporary sessions
 discard their files. The storage device saves a bounded archive of `/root`
-for approved persistent sessions. A guest monitor saves periodically and
-requests a clean poweroff when the user selects **Stop**.
+for approved persistent sessions. The archive includes file metadata and
+chunk headers, so allow space for these when choosing the quota.
+A guest monitor checks periodically for changes to file names, sizes, modes,
+inodes and timestamps. It skips unchanged checkpoints to save EVX calls.
+Selecting **Stop** requests a clean poweroff with a final full save.
 For wide or narrow terminals, set the guest dimensions with
 `stty rows 24 cols 80`, replacing the numbers as needed.
 
@@ -55,6 +64,10 @@ terminals display only printable ASCII. Run `net` for command syntax.
 boot, typeahead, Linux utilities, files, pipelines, interrupting a process,
 TCP, UDP, HTTP, peer messages, ping, denial, invalid arguments and shutdown.
 The script supplies test results and never contacts the named targets.
+
+`storage-smoke.mjs` tests the default boot configuration and verifies larger
+guest RAM through `/proc/meminfo`. It also checks periodic saves and restores
+a 3 MiB file from a 4 MiB mock storage device after a clean shutdown.
 
 ## Sources
 

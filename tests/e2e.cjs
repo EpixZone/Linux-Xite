@@ -101,26 +101,37 @@ async function shot(node, name) {
   }
 }
 
-async function boot(node, choice) {
+async function boot(node, choice, increases = []) {
   const {page, frame} = node;
   await page.bringToFront();
   await frame.locator("#boot:visible, #restart:visible").click();
   if (choice !== "saved") {
     const button = page.locator(".button-choice-" + choice + ":visible").last();
     await button.waitFor();
-    const prompt = await page.locator("body").innerText();
+    const dialog = page.locator("dialog.evx-approval[open]");
+    const prompt = await dialog.innerText();
+    assert.match(prompt, /Wildcard network access \(\*\)/);
+    assert.ok(await dialog.locator(".button-choice-deny").evaluate(e => e === document.activeElement));
+    if (increases.length) {
+      assert.match(prompt, /Allow higher limits/);
+      const changed = await dialog.locator(".evx-raised").allInnerTexts();
+      for (const label of increases) assert.ok(changed.some(t => t.startsWith(label) && t.includes("→")), label);
+      if (increases.length === 1) assert.equal(changed.length, 1);
+    }
     for (const scope of ["ping", "TCP", "UDP", "HTTP and HTTPS", "EpixNet peer messages"]) {
-      assert.ok(prompt.includes("Wildcard network access (*) for " + scope), "Missing consent for " + scope);
+      assert.ok(prompt.includes(scope), "Missing consent for " + scope);
     }
     if (await frame.locator("#runtime").inputValue() === "infinite") {
       assert.match(prompt, /No wall-clock limit/);
     }
     if (await frame.locator("#storage").inputValue() === "persistent") {
-      assert.match(prompt, /2 MiB of persistent terminal storage/);
+      assert.match(prompt, /[1-4] MiB of persistent terminal storage/);
     }
     // The trusted wrapper blocks accidental approvals for the first 500ms.
     await delay(700);
-    if (choice === "deny") await shot(node, "approval");
+    if (increases.length) await shot(node, increases.length === 1 ? "cpu-increase" :
+      choice === "deny" ? "increase-phone" : "increase");
+    else if (choice === "deny") await shot(node, "approval");
     await button.click();
     if (choice === "deny") {
       await frame.getByText(/Boot cancelled/).waitFor();
@@ -194,6 +205,150 @@ async function isolatedServices(node, host) {
   await command(node, `net get http://${host}:${web.address().port}/green`, /^http-reply-GET\/green$/);
 }
 
+async function testResources(node, address) {
+  const {page, frame} = node;
+  const mib = 1024 * 1024;
+  const status = () => admin(node, address, "evxStatus");
+  const stop = async () => {
+    await frame.locator("#stop").click();
+    await frame.locator("#restart:enabled").waitFor();
+    assert.ok(await frame.locator("#settings").isEnabled());
+    assert.equal(status().running, false);
+  };
+  const edit = async fields => {
+    await frame.locator("#settings").click();
+    await frame.locator("#resource-settings[open]").waitFor();
+    for (const [name, value] of Object.entries(fields)) {
+      const control = frame.locator("#" + name);
+      if (name.startsWith("settings-")) await control.selectOption(value);
+      else {
+        if (!await control.isVisible()) await frame.locator("#advanced-settings summary").click();
+        await control.fill(String(value));
+      }
+    }
+    await frame.locator("#save-settings").click();
+    await frame.locator("#resource-settings").waitFor({state:"hidden"});
+  };
+  const reload = async () => {
+    await page.reload();
+    await frame.locator("#boot:enabled").waitFor();
+  };
+
+  await reload();
+  await page.setViewportSize({width:390, height:740});
+  await frame.locator("#settings").click();
+  await shot(node, "settings-phone");
+  await frame.locator("#cancel-settings").click();
+  await page.setViewportSize({width:1200, height:850});
+  await edit({
+    "ram-mib": 64, "cpu-seconds": 90, "settings-runtime": "timed", "wall-seconds": 420,
+    "settings-storage": "persistent", "storage-mib": 4, "memory-mib": 96,
+    "rss-mib": 768, "fuel-billions": 500, "host-calls": 16384, "call-seconds": 10
+  });
+  const raised = {
+    memory_bytes:96*mib, fuel:500e9, host_calls:16384, storage_bytes:4*mib, wall_seconds:420,
+    process_cpu_seconds:90, process_rss_bytes:768*mib, host_call_seconds:10
+  };
+  const old = status().grant;
+  await reload();
+  assert.equal(await frame.locator("#ram-label").innerText(), "64 MiB RAM");
+  assert.match(await frame.locator("#welcome-description").innerText(), /7 minutes/);
+  assert.equal(await frame.locator("#storage").inputValue(), "persistent");
+  await frame.locator("#settings").click();
+  await shot(node, "settings");
+  await frame.locator("#advanced-settings summary").click();
+  assert.equal(await frame.locator("#fuel-billions").inputValue(), "500");
+  await shot(node, "advanced-settings");
+  await frame.locator("#cancel-settings").click();
+
+  // A denied increase cannot change the saved grant or discard the user's choices.
+  await page.setViewportSize({width:390, height:740});
+  await boot(node, "deny", ["Guest RAM", "CPU time", "Runtime", "Storage", "Wasm memory"]);
+  assert.deepEqual(status().grant, old);
+  await page.setViewportSize({width:1200, height:850});
+  await boot(node, "once", ["Guest RAM", "CPU time", "Storage"]);
+  assert.deepEqual(status().active_limits, raised);
+  assert.deepEqual(status().grant, old);
+  await command(node, "grep MemTotal /proc/meminfo", /^MemTotal:\s+6[0-4]\d{3} kB$/);
+  await stop();
+  await boot(node, "enable", ["Guest RAM", "CPU time", "Storage"]);
+  const grant = status().grant;
+  assert.deepEqual(grant.limits, raised);
+  assert.deepEqual(status().active_limits, raised);
+  assert.ok(await frame.locator("#settings").isDisabled());
+  assert.match(await frame.locator("#remaining").innerText(), /^(6:\d\d|7:00)$/);
+  // Grow the existing stress-test file. The quota also includes archive metadata.
+  await command(node, "dd if=/dev/zero of=notes/bytes bs=1024 count=3072 && wc -c < notes/bytes", /^3145728$/);
+  await stop();
+  await reload();
+  await boot(node, "saved");
+  assert.deepEqual(status().active_limits, raised);
+  await command(node, "wc -c < notes/bytes", /^3145728$/);
+  await page.reload();
+  await frame.getByText("Running", {exact:true}).waitFor();
+  assert.equal(await frame.locator("#ram-label").innerText(), "64 MiB RAM");
+  assert.deepEqual(status().active_limits, raised);
+  await stop();
+
+  // Refuse to truncate a larger archive when the next boot requests less.
+  await edit({"storage-mib":2});
+  await frame.locator("#restart").click();
+  await frame.getByText(/Saved files exceed this quota/).waitFor();
+  assert.equal(status().running, false);
+  await edit({"storage-mib":4});
+  await boot(node, "saved");
+  await command(node, "wc -c < notes/bytes", /^3145728$/);
+  await command(node, "dd if=/dev/zero of=more bs=1024 count=1024 && wc -c < more", /^1048576$/);
+  await stop();
+  assert.match(await frame.locator("#message").innerText(), /previous save is intact/);
+  await boot(node, "saved");
+  await command(node, "test ! -e more && wc -c < notes/bytes", /^3145728$/);
+  await stop();
+
+  await edit({"ram-mib":48, "cpu-seconds":45, "wall-seconds":180, "settings-storage":"temporary",
+    "memory-mib":64, "rss-mib":512, "fuel-billions":250, "host-calls":15000, "call-seconds":5});
+  const reduced = {
+    memory_bytes:64*mib, fuel:250e9, host_calls:15000, storage_bytes:0, wall_seconds:180,
+    process_cpu_seconds:45, process_rss_bytes:512*mib, host_call_seconds:5
+  };
+  await reload();
+  await boot(node, "saved");
+  assert.deepEqual(status().active_limits, reduced);
+  assert.deepEqual(status().grant, grant);
+  await command(node, "grep MemTotal /proc/meminfo", /^MemTotal:\s+4[4-8]\d{3} kB$/);
+  await command(node, "test ! -e notes/bytes && echo temporary", /^temporary$/);
+  await stop();
+  await edit({"ram-mib":64, "cpu-seconds":90});
+  await boot(node, "saved");
+  assert.equal(status().active_limits.process_cpu_seconds, 90);
+  assert.deepEqual(status().grant, grant);
+  await stop();
+
+  // Only the newly raised field needs approval. Other prior caps survive.
+  await edit({"cpu-seconds":105});
+  await boot(node, "enable", ["CPU time"]);
+  assert.deepEqual(status().active_limits, {...reduced, memory_bytes:65*mib, process_cpu_seconds:105});
+  assert.deepEqual(status().grant.limits, {...raised, process_cpu_seconds:105});
+  await stop();
+  await reload();
+  await boot(node, "saved");
+  assert.equal(status().active_limits.process_cpu_seconds, 105);
+  await stop();
+
+  // Exercise the worker's actual CPU enforcement with a much smaller budget.
+  await edit({"cpu-seconds":4});
+  await boot(node, "saved");
+  assert.equal(status().active_limits.process_cpu_seconds, 4);
+  await frame.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type("while true; do :; done");
+  await page.keyboard.press("Enter");
+  await frame.locator("#restart").waitFor({timeout:30000});
+  assert.equal(status().runs[0].status, "resource_limit");
+  assert.match(await frame.locator("#message").innerText(), /CPU limit/i);
+  assert.equal(status().grant.limits.process_cpu_seconds, 105);
+  console.log("PASS. Saved choices, approval deltas, real guest RAM, 3 MiB restore, lower quotas and CPU enforcement.");
+}
+
 async function run() {
   browser = await chromium.launch();
   if (expectUpgrade) {
@@ -243,9 +398,29 @@ async function run() {
   await owner.frame.locator(".xterm-rows").getByText(/^Linux 6.1.14$/).first().waitFor();
   await command(owner, "echo before-refresh > /tmp/resume-test && echo terminal-checkpoint", /^terminal-checkpoint$/);
   const beforeRefresh = admin(owner, clone, "evxStatus").run_count;
+  // Simulate a browser losing the original tab's storage on reload.
+  await owner.page.addInitScript(address => {
+    if (window.top === window) sessionStorage.removeItem("evx-terminal:" + address);
+  }, clone);
   await owner.page.reload();
   await owner.frame.getByText("Running", {exact:true}).waitFor({timeout:30000});
   await owner.frame.locator(".xterm-rows").getByText(/^terminal-checkpoint$/).first().waitFor();
+  await command(owner, "cat /tmp/resume-test", /^before-refresh$/);
+  assert.equal(admin(owner, clone, "evxStatus").run_count, beforeRefresh);
+
+  // An open session with no stored ticket offers recovery, never a new boot.
+  await owner.page.addInitScript(address => {
+    if (window.top === window) localStorage.removeItem("evx-terminal:" + address);
+  }, clone);
+  await owner.page.reload();
+  await owner.frame.getByText("Ready to reconnect", {exact:true}).waitFor();
+  assert.equal(await owner.frame.getByRole("button", {name:"Boot Linux", exact:true}).count(), 0);
+  await owner.frame.getByRole("button", {name:"Reconnect", exact:true}).click();
+  const reconnect = owner.page.locator(".button-choice-reconnect:visible");
+  await reconnect.waitFor();
+  await delay(700);
+  await reconnect.click();
+  await owner.frame.getByText("Running", {exact:true}).waitFor();
   await command(owner, "cat /tmp/resume-test", /^before-refresh$/);
   assert.equal(admin(owner, clone, "evxStatus").run_count, beforeRefresh);
   await owner.frame.getByRole("button", { name: "Stop", exact: true }).click();
@@ -292,6 +467,8 @@ async function run() {
   await command(client, "ls /root/evx-test", /No such file|not found/);
   await command(client, "poweroff", /poweroff/);
   await client.frame.locator("#restart").waitFor();
+  assert.ok(await client.frame.locator("#welcome-description").isHidden());
+  assert.doesNotMatch(await client.frame.locator(".machine-footer").innerText(), /Boot a BusyBox shell|Files disappear/);
   const status = admin(client, sender, "evxStatus");
   assert.equal(status.running, false);
   assert.equal(status.runs[0].status, "ok");
@@ -326,7 +503,9 @@ async function run() {
   await command(client, "test ! -e notes/proof && echo fresh", /^fresh$/);
   await client.frame.locator("#stop").click();
   await client.frame.locator("#restart").waitFor();
-  console.log("PASS. Refresh resumes the running guest, saved grants skip the prompt, and storage settings work across boots.");
+  console.log("PASS. Refresh reconnects after losing tab storage, confirmed recovery works without a ticket, and saved approvals and storage still work.");
+  admin(client, sender, "evxSetLimits", {limits:savedLimits});
+  await testResources(client, sender);
 }
 
 run().catch(async error => {

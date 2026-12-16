@@ -6,7 +6,8 @@
 static uint32_t read_device(uint32_t addr);
 static void write_device(uint32_t addr, uint32_t value);
 
-#define MINI_RV32_RAM_SIZE RAM_SIZE
+static uint32_t ram_size;
+#define MINI_RV32_RAM_SIZE ram_size
 #define MINIRV32_IMPLEMENTATION
 #define MINIRV32_HANDLE_MEM_LOAD_CONTROL(addr, value) value = read_device(addr)
 #define MINIRV32_HANDLE_MEM_STORE_CONTROL(addr, value)  \
@@ -18,7 +19,7 @@ __attribute__((import_module("evx"), import_name("call")))
 extern int call(const char *request, int len, char *response, int capacity);
 
 static struct MiniRV32IMAState cpu;
-static uint8_t ram[RAM_SIZE] __attribute__((aligned(16)));
+static uint8_t *ram;
 static char request[8192], response[4097];
 static const char hex[] = "0123456789abcdef";
 
@@ -81,13 +82,41 @@ static int decode_data(uint8_t *out, unsigned capacity) {
     return size;
 }
 
+static int numeric_field(const char *key, uint32_t *out) {
+    const char *p = field(key);
+    if (!p || *p < '0' || *p > '9') return 0;
+    uint64_t value = 0;
+    while (*p >= '0' && *p <= '9') {
+        value = 10 * value + (*p++ - '0');
+        if (value > UINT32_MAX) return 0;
+    }
+    if (*p != ',' && *p != '}') return 0;
+    *out = value;
+    return 1;
+}
+
+// Allocate whole Wasm pages beyond the module stack and data. Older brokers
+// omit the boot setting. Refuse unsupported values or a failed EVX memory grow.
+static int allocate_ram(void) {
+    const char *key = "\"guest_ram_bytes\":";
+    const unsigned mib = 1024 * 1024, page = 65536;
+    ram_size = 32 * mib;
+    if (field(key) && !numeric_field(key, &ram_size)) return 0;
+    if (ram_size < 32 * mib || ram_size > 128 * mib || ram_size % mib) return 0;
+    unsigned base = __builtin_wasm_memory_grow(0, ram_size / page);
+    if (base == UINT32_MAX) return 0;
+    ram = (uint8_t *)(base * page);
+    return 1;
+}
+
 static int load_image(void) {
     unsigned offset = 0;
     for (;;) {
         char *end = append(request, "{\"op\":\"program.read\",\"offset\":");
         end = decimal(end, offset);
         if (!exchange(append(end, "}"))) return 0;
-        int n = decode_data(ram + offset, RAM_SIZE - 4096 - offset);
+        if (!offset && !allocate_ram()) return 0;
+        int n = decode_data(ram + offset, ram_size - 4096 - offset);
         if (n < 0) return 0;
         offset += n;
         if (n < 3000) return offset != 0;
@@ -149,7 +178,7 @@ static void broker_error(char error[161]) {
 
 static void ping_device(uint32_t addr) {
     unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
-    if ((offset & 3) || offset > RAM_SIZE - sizeof(struct Echo)) return;
+    if ((offset & 3) || offset > ram_size - sizeof(struct Echo)) return;
     struct Echo *msg = (struct Echo *)(ram + offset);
     unsigned i = 0;
     while (i < sizeof msg->host && host_char(msg->host[i])) i++;
@@ -170,18 +199,29 @@ static void ping_device(uint32_t addr) {
     msg->micros = micros;
 }
 
+// Stop can close the UART before the last warning is visible. Report an
+// incomplete save through the exit code as well, including quota failures.
+static int snapshot_pending;
+
 static void storage_device(uint32_t addr) {
     unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
-    if ((offset & 3) || offset > RAM_SIZE - sizeof(struct StorageTransfer)) return;
+    static uint64_t last_snapshot;
+    if ((offset & 7) || offset > ram_size - sizeof(struct StorageTransfer)) return;
     struct StorageTransfer *msg = (struct StorageTransfer *)(ram + offset);
     msg->result = -1;
     char *end = append(request, "{\"op\":\"terminal.storage\",\"operation\":{\"action\":\"");
     switch (msg->action) {
+        case STORAGE_UNCHANGED:
+            msg->result = last_snapshot && last_snapshot == msg->fingerprint;
+            return;
         case STORAGE_STATUS: end = append(end, "status\""); break;
         case STORAGE_READ:
             end = decimal(append(end, "read\",\"offset\":"), msg->offset);
             break;
-        case STORAGE_BEGIN: end = append(end, "begin\""); break;
+        case STORAGE_BEGIN:
+            snapshot_pending = 1;
+            end = append(end, "begin\"");
+            break;
         case STORAGE_APPEND:
             if (msg->size > STORAGE_CHUNK) return;
             end = decimal(append(end, "append\",\"offset\":"), msg->offset);
@@ -209,6 +249,10 @@ static void storage_device(uint32_t addr) {
     } else if (msg->action == STORAGE_READ) {
         msg->result = decode_data(msg->data, STORAGE_CHUNK);
     } else {
+        if (msg->action == STORAGE_COMMIT) {
+            last_snapshot = msg->fingerprint;
+            snapshot_pending = 0;
+        }
         msg->result = msg->action == STORAGE_APPEND ? (int)msg->size : 0;
     }
 }
@@ -251,8 +295,13 @@ static void write_device(uint32_t addr, uint32_t value) {
 
 int run(void) {
     if (!load_image()) return 1;
-    unsigned dtb_offset = RAM_SIZE - sizeof dtb;
+    // Reserve the final page for the device tree and set its big-endian
+    // memory size before Linux probes RAM.
+    _Static_assert(sizeof dtb <= 4096, "Device tree must fit in one page");
+    unsigned dtb_offset = ram_size - sizeof dtb;
     __builtin_memcpy(ram + dtb_offset, dtb, sizeof dtb);
+    uint32_t usable = __builtin_bswap32(ram_size - 4096);
+    __builtin_memcpy(ram + dtb_offset + DTB_RAM_OFFSET, &usable, sizeof usable);
     cpu.pc = MINIRV32_RAM_IMAGE_OFFSET;
     cpu.regs[11] = cpu.pc + dtb_offset;
     cpu.extraflags = 3; // boot in machine mode
@@ -266,7 +315,8 @@ int run(void) {
         if (status == 1) elapsed = 1000;
         else if (status != 0) {
             if (pending) terminal(0);
-            return status == 0x5555 || status == 0x7777 ? 0 : 2;
+            if (status != 0x5555 && status != 0x7777) return 2;
+            return snapshot_pending ? 3 : 0;
         }
         if (cpu.timerl - last_io >= 100000 ||
             (pending && (status == 1 || cpu.timerl - last_io >= 8000))) {

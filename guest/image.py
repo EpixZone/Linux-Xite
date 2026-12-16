@@ -11,7 +11,6 @@ CPU = "mini-rv32ima/84858f58cb41899705e2ff2d6ee3b2d5c0795bfe/mini-rv32ima"
 IMAGES = "mini-rv32ima-images/7da8c6e486b7d510426b5c2283cd338abcf04eb7/images"
 ZIP = "linux-6.1.14-rv32nommu-cnl-1.zip"
 INITRAMFS = 1644484
-RAM = 32 * 1024 * 1024
 
 
 def fetch(directory, name, digest):
@@ -33,12 +32,12 @@ def padded(data, alignment=4):
     return data + bytes(-len(data) % alignment)
 
 
-def flat(code):
+def flat(code, stack=16384):
     # Linux bFLT v4, RAM-loaded, no relocations. See include/uapi/linux/flat.h
     # and fs/binfmt_flat.c. PC-relative code has no writable data segment.
     code = padded(code, 16)
     end = 64 + len(code)
-    header = pack(">4s15I", b"bFLT", 4, 64, end, end, end, 16384, end, 0, 1, *([0] * 6))
+    header = pack(">4s15I", b"bFLT", 4, 64, end, end, end, stack, end, 0, 1, *([0] * 6))
     return header + code
 
 
@@ -89,7 +88,7 @@ def initramfs(image, ping, net, storage):
             b"    if /bin/epix-storage stopping; then /sbin/poweroff; exit; fi\n"
             b"    sleep 1\n"
             b"    ticks=$((ticks+1))\n"
-            b"    if [ \"$ticks\" -ge 15 ]; then /bin/epix-storage save; ticks=0; fi\n"
+            b"    if [ \"$ticks\" -ge 15 ]; then /bin/epix-storage periodic; ticks=0; fi\n"
             b"done\n"),
     }
     pos = INITRAMFS
@@ -128,16 +127,16 @@ def main():
                           "0a840b89dc793b0e9d781b69e0c2df7640747708dd2e212acd9667da6c1760d8"))
     # Offsets in this exact dtb are from upstream mini-rv32ima.c.
     dtb[0xc0:0xc0 + 54] = b"console=ttyS0 quiet".ljust(54, b"\0")
-    dtb[0x13c:0x140] = pack(">I", RAM - 4096)
     (BUILD / "dtb.h").write_text(
-        f"#define RAM_SIZE {RAM}u\nstatic const unsigned char dtb[] = {{"
+        "#define DTB_RAM_OFFSET 0x13c\nstatic const unsigned char dtb[] = {"
         + ",".join(map(str, dtb)) + "};\n"
     )
     fetch(IMAGES, ZIP, "add651195348b538c309becb39c5f8ef4f9d15ec275a2954b02016fc38091393")
     with ZipFile(BUILD / ZIP) as archive:
         image = bytearray(archive.read("Image"))
+    # Storage traverses up to 12 directories with a separate buffer per level.
     initramfs(image, flat((BUILD / "ping.bin").read_bytes()), flat((BUILD / "net.bin").read_bytes()),
-              flat((BUILD / "storage.bin").read_bytes()))
+              flat((BUILD / "storage.bin").read_bytes(), stack=32768))
     (BUILD / "Image").write_bytes(image)
 
 

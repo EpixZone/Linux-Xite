@@ -18,18 +18,6 @@ static char *payload(char *end, const struct Network *msg) {
     return append(end, "\"}");
 }
 
-static int numeric_field(const char *key, uint32_t *out) {
-    const char *p = field(key);
-    if (!p || *p < '0' || *p > '9') return 0;
-    uint64_t value = 0;
-    while (*p >= '0' && *p <= '9') {
-        value = 10 * value + (*p++ - '0');
-        if (value > UINT32_MAX) return 0;
-    }
-    *out = value;
-    return 1;
-}
-
 static int receive_data(struct Network *msg) {
     int n = decode_data(msg->data, sizeof msg->data);
     if (n < 0) return 0;
@@ -92,7 +80,7 @@ static void receive_and_echo(struct Network *msg) {
 
 static void network_device(uint32_t addr) {
     unsigned offset = addr - MINIRV32_RAM_IMAGE_OFFSET;
-    if ((offset & 3) || offset > RAM_SIZE - sizeof(struct Network)) return;
+    if ((offset & 3) || offset > ram_size - sizeof(struct Network)) return;
     struct Network *msg = (struct Network *)(ram + offset);
     msg->result = FAILED;
     msg->error[0] = 0;

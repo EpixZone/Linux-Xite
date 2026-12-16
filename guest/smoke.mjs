@@ -177,6 +177,18 @@ assert.doesNotMatch(output, /\r\ncomplete\r\n/)
 assert.match(output, /Power down/)
 assert.deepEqual(probes, ['example.org', 'example.org', clone, 'denied.example'])
 assert.ok(idle > 0)
+// A malformed boot setting must fail before allocating any guest memory.
+for (const guest_ram_bytes of [0, (32 << 20) - 1, (64 << 20) + 1, 129 << 20, 2 ** 32 + (32 << 20)]) {
+  const invalid = new WebAssembly.Instance(module, { evx: {
+    call(req, len, out) {
+      const reply = Buffer.from(JSON.stringify({ ok: true, guest_ram_bytes, data_b64: '' }))
+      return reply.copy(Buffer.from(invalid.exports.memory.buffer), out)
+    },
+  } })
+  const before = invalid.exports.memory.buffer.byteLength
+  assert.equal(invalid.exports.run(), 1)
+  assert.equal(invalid.exports.memory.buffer.byteLength, before)
+}
 const denied = new WebAssembly.Instance(module, { evx: { call: () => -1 } })
 assert.equal(denied.exports.run(), 1)
 console.log('Linux boot, shell, files, ping, TCP, UDP, HTTP, peer messages, denial and poweroff passed')

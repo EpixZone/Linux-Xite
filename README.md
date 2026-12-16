@@ -2,7 +2,7 @@
 
 Boot a disposable RISC-V Linux machine in an EpixNet Xite. The terminal
 connects to the guest's serial port. Linux 6.1.14 runs BusyBox 1.36.0
-with 32 MiB of guest RAM. The shell has root access inside this machine.
+with 32 MiB of guest RAM by default. The shell has root access inside this machine.
 
 ## Start from EpixNet
 
@@ -14,22 +14,43 @@ below the boot button and lets you try starting the session.
 
 1. Open the signed Linux.epix starter in Epix Browser. Once
    it connects, choose **Boot Linux**. EpixNet opens the
-   [approval prompt](docs/approval.png) in the upper right.
+   [approval prompt](docs/approval.png) when it needs permission.
 2. Review the resource limits and wildcard network access. At the bottom
    of the prompt, choose **Allow once** for a single boot or
-   **Enable and start** to remember your permissions.
+   **Allow and remember** to remember your permissions.
 3. Type `uname -sr` when the shell appears. Use `poweroff` to shut down.
 
-After **Enable and start**, clicking **Boot Linux** uses your saved grant
+After **Allow and remember**, clicking **Boot Linux** uses your saved grant
 and limits. EpixNet asks again for an expanded permission or expired grant.
 **Allow once** applies to a single boot. Refreshing the Xite reconnects to
-a running shell within 30 seconds. Use **Stop** to end it.
+a running shell within 30 seconds. If the browser has lost its reconnect
+ticket, choose **Reconnect** and confirm in EpixNet. Use **Stop** to end
+the session.
+
+## Configure the next boot
+
+Use the cog beside **Storage** while Linux is stopped. Choose 32 to 128 MiB
+of Linux RAM, 1 to 180 seconds of CPU time, a runtime and a storage mode.
+CPU time counts active work on one emulated core. **Advanced EVX limits**
+also controls Wasm memory, worker memory, instruction fuel, host calls and
+the timeout per call. Very low limits can stop Linux before it boots.
+Custom settings require a desktop node that supports terminal resources.
+
+Choose **Save settings** to keep these choices in this browser for this Xite
+and identity. They apply at the next boot. **Use defaults** resets the form.
+Choose **Save settings** to apply the reset. After **Allow and remember**,
+reducing a value keeps its previously approved maximum. Restoring it within
+that maximum needs no new approval. An increase beyond the maximum shows
+the previous and requested values before you decide.
+
 Choose **5 minutes** or **Infinite** under Runtime. Infinite removes the
 session clock. EVX still enforces CPU, memory, fuel and broker budgets.
 Choose **Temporary** for a fresh filesystem or **Persistent** to keep files
 in `/root` on this node. The two selectors lock while Linux is running.
-Persistent storage holds up to 2 MiB per Xite and saves periodically and
-during a clean shutdown. Put compatible standalone programs under
+Persistent storage defaults to 2 MiB. Choose 1 to 4 MiB for the snapshot,
+including archive metadata. Linux saves changes periodically and during a
+clean shutdown. If the saved files exceed a smaller quota at boot, raise it
+again to access the files. Put compatible standalone programs under
 `/root/bin` and add that directory to your PATH if you want them to
 survive a reboot.
 
@@ -38,7 +59,7 @@ on the EpixNet dashboard. Open **Actions (⋯)** on its row and choose
 **Clone**. Keep the node profile to retain the clone’s signing key. Boot
 the clone using the same steps above.
 
-See the [clone page](docs/clone.png) and [returning session prompt](docs/start-session.png).
+See the [clone page](docs/clone.png) and [resource settings](docs/settings.png).
 
 The steps above run inside EpixNet. The launcher below is optional and
 uses a separate profile for local development.
@@ -93,7 +114,7 @@ Press Ctrl+C in the launcher window to shut down the node.
 
 1. Open the printed URL on the same computer. Choose **Boot Linux**.
 2. Review the terminal, wildcard destinations and session limits in the node's
-   approval dialog. **Allow once** covers this session. **Enable and start**
+   approval dialog. **Allow once** covers this session. **Allow and remember**
    saves permission for that publisher. **Deny** leaves Linux stopped.
 3. Type the commands below at the prompt. Press Ctrl+C to interrupt
    a command. Use **Stop** or `poweroff` to finish.
@@ -193,7 +214,9 @@ EVX workers. It uses the node’s operator socket to create two clones and
 add a known loopback peer for encrypted EDX. It checks consent, immediate keyboard
 input, returning to the same clone with a saved time limit, IPv4 and
 IPv6, peer messages, HTTP, TCP, UDP, LAN refusal, Ctrl+C, revocation
-and a fresh boot. The test address and ping group change are confined
+and a fresh boot. It compares the active budget to the approved limits,
+checks guest RAM through `/proc/meminfo`, restores a 3 MiB file, checks
+a quota reduction and triggers a CPU limit. The test address and ping group change are confined
 to the temporary network namespace. The address belongs to the local
 test servers for this run. No Internet connection is needed.
 Run this on a host that allows unprivileged user and network namespaces.

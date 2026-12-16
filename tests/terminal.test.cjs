@@ -42,7 +42,11 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
         case "innerReady": return send({ cmd: "wrapperOpenedWebsocket" });
         case "siteInfo": return respond({ content: { address }, settings: { own: owned }, privatekey: owned });
         case "serverInfo": return respond(window.serverInfo);
-        case "evxInspect": return respond({ host: { terminal_options: true } });
+        case "wrapperGetLocalStorage": return respond(window.preferences || null);
+        case "wrapperSetLocalStorage":
+          window.preferences = params;
+          return respond(null);
+        case "evxInspect": return respond({ host: { terminal_options: true, terminal_resources: !window.legacy } });
         case "evxResumeTerminal": return respond(null);
         case "evxRequest":
           booting = true;
@@ -188,6 +192,8 @@ test("session settings describe the chosen mode and stay locked during boot", as
   const storage = frame.locator("#storage");
   assert.equal(await runtime.inputValue(), "timed");
   assert.equal(await storage.inputValue(), "temporary");
+  assert.ok(await frame.getByText("Boot a BusyBox shell for up to 5 minutes.", {exact:true}).isVisible());
+  assert.ok(await frame.getByText("Files disappear when the session ends.", {exact:true}).isVisible());
   await runtime.selectOption("infinite");
   await storage.selectOption("persistent");
   assert.match(await frame.locator("#runtime-description").innerText(), /without a time limit/);
@@ -210,8 +216,10 @@ test("session settings describe the chosen mode and stay locked during boot", as
   await frame.locator("#restart").waitFor();
   assert.ok(await runtime.isEnabled());
   assert.ok(await storage.isEnabled());
+  await runtime.selectOption("timed");
   await storage.selectOption("temporary");
-  assert.match(await frame.locator("#next-session-description").innerText(), /Files disappear/);
+  assert.ok(await frame.locator("#welcome-description").isHidden());
+  assert.doesNotMatch(await frame.locator(".machine-footer").innerText(), /Boot a BusyBox shell|Files disappear/);
 });
 
 test("mobile controls, bounded paste and disconnect without replay", async t => {
@@ -231,4 +239,135 @@ test("mobile controls, bounded paste and disconnect without replay", async t => 
   await frame.getByText("Stopped", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => calls.filter(c => c.cmd === "evxRequest").length), 1);
   assert.ok(await frame.locator("#restart").isEnabled());
+});
+
+test("the resource dialog saves validated limits for next boot and never changes a running guest", async t => {
+  const { page, frame } = await open(t);
+  const settings = frame.getByRole("button", { name: "Resource settings" });
+  const dialog = frame.getByRole("dialog", { name: "Resource settings" });
+  await settings.click();
+  await dialog.getByLabel("Linux RAM").fill("130");
+  await frame.locator("#save-settings").click();
+  assert.ok(await dialog.isVisible());
+  await dialog.getByLabel("Linux RAM").fill("96");
+  await frame.locator("#cpu-seconds").fill("120");
+  await frame.locator("#wall-seconds").fill("420");
+  assert.ok(await frame.locator("#storage-mib").isDisabled());
+  await frame.locator("#settings-storage").selectOption("persistent");
+  await frame.locator("#storage-mib").fill("4");
+  await frame.locator("#advanced-settings summary").click();
+  assert.equal(await frame.locator("#memory-mib").inputValue(), "97");
+  await frame.locator("#memory-mib").fill("128");
+  await frame.locator("#rss-mib").fill("768");
+  await frame.locator("#host-calls").fill("16384");
+  await frame.locator("#call-seconds").fill("10");
+  await frame.locator("#fuel-billions").fill("600");
+  await frame.locator("#save-settings").click();
+  assert.ok(await dialog.isHidden());
+  await page.waitForFunction(() => window.preferences?.linuxSettings?.resources);
+  await reconnect(page, frame, { version: "0.7.1" });
+  assert.equal(await frame.locator("#ram-label").innerText(), "96 MiB RAM");
+  assert.match(await frame.locator("#welcome-description").innerText(), /7 minutes/);
+  assert.equal(await frame.locator("#storage").inputValue(), "persistent");
+  await settings.click();
+  await frame.locator("#reset-settings").click();
+  await frame.locator("#cancel-settings").click();
+  const mib = 1024 * 1024;
+  const options = {
+    unlimited_runtime: false, persistent_storage: true, guest_ram_bytes: 96 * mib,
+    resource_limits: {
+      memory_bytes: 128 * mib, fuel: 600_000_000_000, host_calls: 16384, storage_bytes: 4 * mib,
+      wall_seconds: 420, host_call_seconds: 10, process_cpu_seconds: 120, process_rss_bytes: 768 * mib
+    }
+  };
+  await page.evaluate(options => {
+    window.grant = { granted: true, terminal: "session", wall_seconds: 420, ...options };
+  }, options);
+  await frame.locator("#boot").click();
+  await frame.getByText("Running", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.find(c => c.cmd === "evxRequest").params.terminal_options), options);
+  assert.ok(await settings.isDisabled());
+  await frame.locator("#stop").click();
+  await frame.locator("#restart").waitFor();
+  await settings.click();
+  await frame.locator("#reset-settings").click();
+  await frame.locator("#save-settings").click();
+  await page.evaluate(() => { window.grant = null; });
+  await frame.locator("#restart").click();
+  await frame.getByText(/Boot cancelled/).waitFor();
+  const defaults = await page.evaluate(() => calls.filter(c => c.cmd === "evxRequest").at(-1).params.terminal_options);
+  assert.equal(defaults.guest_ram_bytes, 32 * mib);
+  assert.equal(defaults.resource_limits.memory_bytes, 64 * mib);
+  assert.equal(defaults.resource_limits.storage_bytes, 0);
+  assert.equal(defaults.resource_limits.wall_seconds, 300);
+});
+
+test("settings stay usable on narrow screens and require a compatible node", async t => {
+  const { page, frame } = await open(t);
+  await page.setViewportSize({ width: 320, height: 500 });
+  await frame.locator("#runtime").selectOption("infinite");
+  await frame.locator("#storage").selectOption("persistent");
+  await reconnect(page, frame, { version: "0.7.1" });
+  await frame.locator("#settings").click();
+  assert.ok(await frame.locator("#wall-seconds").isDisabled());
+  assert.ok(await frame.locator("#storage-mib").isEnabled());
+  await frame.locator("#advanced-settings summary").click();
+  for (const selector of ["#session-settings", "#resource-settings", ".settings-body", ".settings-actions"]) {
+    assert.ok(await frame.locator(selector).evaluate(e => e.scrollWidth <= e.clientWidth), selector);
+  }
+  await frame.locator("#ram-mib").fill("48");
+  await frame.locator("#save-settings").click();
+  await page.evaluate(() => { window.legacy = true; });
+  await frame.locator("#boot").click();
+  await frame.getByText(/Update EpixNet to use custom resource settings/).waitFor();
+  assert.equal(await page.evaluate(() => calls.filter(c => c.cmd === "evxRequest").length), 0);
+  await frame.locator("#settings").click();
+  await frame.locator("#reset-settings").click();
+  await frame.locator("#save-settings").click();
+  await frame.locator("#boot").click();
+  await frame.getByText(/Boot cancelled/).waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.find(c => c.cmd === "evxRequest").params),
+    { program: "linux", boot_intent: true });
+});
+
+test("a node cannot silently replace the chosen resources at boot", async t => {
+  const { page, frame, grant } = await open(t);
+  await frame.locator("#settings").click();
+  await frame.locator("#ram-mib").fill("64");
+  await frame.locator("#save-settings").click();
+  await grant();
+  await frame.locator("#boot").click();
+  await frame.getByText("EpixNet did not start Linux with the selected settings.").waitFor();
+  assert.deepEqual(await page.evaluate(() => calls.filter(c => c.cmd === "evxTerminal").map(c => c.params)),
+    [{ terminal: "session", input: "", stop: true }]);
+  assert.ok(await frame.locator("#settings").isEnabled());
+  assert.ok(await frame.locator("#welcome").isVisible());
+});
+
+test("invalid drafts cannot leak into hidden limits or overwrite other Xite preferences", async t => {
+  const { page, frame } = await open(t);
+  await page.evaluate(() => {
+    window.preferences = { theme: "dark", linuxSettings: { resources: { "ram-mib": 999 } } };
+  });
+  await reconnect(page, frame, { version: "0.7.1" });
+  await frame.locator("#settings").click();
+  assert.equal(await frame.locator("#ram-mib").inputValue(), "32");
+  await frame.locator("#wall-seconds").fill("");
+  await frame.locator("#settings-runtime").selectOption("infinite");
+  await frame.locator("#settings-storage").selectOption("persistent");
+  await frame.locator("#storage-mib").fill("999");
+  await frame.locator("#settings-storage").selectOption("temporary");
+  await frame.locator("#save-settings").click();
+  await frame.locator("#resource-settings").waitFor({ state: "hidden" });
+  await page.waitForFunction(() => calls.some(c => c.cmd === "wrapperSetLocalStorage"));
+  const saved = await page.evaluate(() => window.preferences);
+  assert.equal(saved.theme, "dark");
+  assert.equal(saved.linuxSettings.resources["storage-mib"], 2);
+  assert.equal(saved.linuxSettings.resources["wall-seconds"], 300);
+  await frame.locator("#boot").click();
+  await frame.getByText(/Boot cancelled/).waitFor();
+  const options = await page.evaluate(() => calls.find(c => c.cmd === "evxRequest").params.terminal_options);
+  assert.equal(options.resource_limits.wall_seconds, 300);
+  assert.equal(options.unlimited_runtime, true);
+  assert.equal(options.resource_limits.storage_bytes, 0);
 });

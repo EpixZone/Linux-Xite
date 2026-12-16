@@ -7,7 +7,7 @@ enum { READ = 63, WRITE = 64, OPENAT = 56, CLOSE = 57, GETDENTS = 61,
        STATX = 291 };
 enum { WRONLY = 1, CREATE = 64, TRUNC = 512, DIRECTORY = 65536, NOFOLLOW = 131072 };
 enum { DIRECTORY_ENTRY = 4, FILE_ENTRY = 8, LINK_ENTRY = 10, END = 0 };
-enum { AT_FDCWD = -100, AT_SYMLINK_NOFOLLOW = 0x100, STATX_MODE = 2 };
+enum { AT_FDCWD = -100, AT_SYMLINK_NOFOLLOW = 0x100, STATX_MODE = 2, STATX_BASIC_STATS = 0x7ff };
 
 typedef intptr_t word;
 
@@ -143,7 +143,17 @@ static int copy_file(struct Stream *s, int fd, int restore) {
     }
 }
 
-static int save_dir(struct Stream *s, int dir, char path[512], unsigned prefix, unsigned depth) {
+// Compare metadata only for periodic checkpoints. Poweroff always streams
+// file contents to the broker, even if this fingerprint has not changed.
+static void fingerprint(struct Stream *s, const void *data, unsigned size) {
+    const unsigned char *p = data;
+    while (size--) {
+        s->transfer.fingerprint ^= *p++;
+        s->transfer.fingerprint *= 1099511628211ull;
+    }
+}
+
+static int save_dir(struct Stream *s, int dir, char path[512], unsigned prefix, unsigned depth, int scan) {
     uint8_t entries[384] __attribute__((aligned(8)));
     while (1) {
         int n = system_call(GETDENTS, dir, (word)entries, sizeof entries, 0, 0);
@@ -163,9 +173,16 @@ static int save_dir(struct Stream *s, int dir, char path[512], unsigned prefix, 
             for (unsigned i = 0; i <= size; i++) path[prefix + i] = name[i];
             unsigned total = prefix + size;
             uint16_t info[128] __attribute__((aligned(8)));
-            if (system_call(STATX, dir, (word)name, AT_SYMLINK_NOFOLLOW, STATX_MODE, (word)info) < 0) return 0;
-            if (!push(s, &type, 1) || !push_u16(s, total) || !push(s, path, total) ||
-                !push_u16(s, info[14] & 0777)) return 0;
+            int mask = scan ? STATX_BASIC_STATS : STATX_MODE;
+            if (system_call(STATX, dir, (word)name, AT_SYMLINK_NOFOLLOW, mask, (word)info) < 0) return 0;
+            if (scan) {
+                fingerprint(s, path, total + 1);
+                fingerprint(s, &info[14], 2);   // mode and file type
+                fingerprint(s, &info[16], 16);  // inode and size
+                fingerprint(s, &info[48], 32);  // change and modification times
+                if (type != DIRECTORY_ENTRY) continue;
+            } else if (!push(s, &type, 1) || !push_u16(s, total) || !push(s, path, total) ||
+                       !push_u16(s, info[14] & 0777)) return 0;
             if (type == LINK_ENTRY) {
                 char destination[512];
                 int bytes = system_call(READLINKAT, dir, (word)name, (word)destination, sizeof destination, 0);
@@ -176,13 +193,30 @@ static int save_dir(struct Stream *s, int dir, char path[512], unsigned prefix, 
                 int fd = open_at(dir, name, NOFOLLOW | (type == DIRECTORY_ENTRY ? DIRECTORY : 0), 0);
                 if (fd < 0) return 0;
                 path[total] = '/';
-                int ok = type == DIRECTORY_ENTRY ? save_dir(s, fd, path, total + 1, depth + 1)
+                int ok = type == DIRECTORY_ENTRY ? save_dir(s, fd, path, total + 1, depth + 1, scan)
                                                  : copy_file(s, fd, 0);
                 close_fd(fd);
                 if (!ok) return 0;
             }
         }
     }
+}
+
+static int save(struct Stream *s, int root, int periodic) {
+    char path[512];
+    const unsigned char end = END;
+    s->transfer.fingerprint = 0;
+    if (periodic) {
+        int fd = open_at(root, ".", DIRECTORY | NOFOLLOW, 0);
+        if (fd < 0) return 0;
+        s->transfer.fingerprint = 14695981039346656037ull;
+        int ok = save_dir(s, fd, path, 0, 0, 1);
+        close_fd(fd);
+        if (!ok) return 0;
+        if (storage(s, STORAGE_UNCHANGED) == 1) return 1;
+    }
+    return storage(s, STORAGE_BEGIN) == 0 && save_dir(s, root, path, 0, 0, 0) &&
+           push(s, &end, 1) && flush(s) && storage(s, STORAGE_COMMIT) == 0;
 }
 
 static int restore_entry(struct Stream *s, int root, unsigned kind) {
@@ -229,14 +263,11 @@ int main(int argc, char **argv) {
     int root = open_at(AT_FDCWD, "/root", DIRECTORY | NOFOLLOW, 0);
     if (root < 0) return 1;
     int ok = 0;
-    if (*argv[1] == 's') {
+    if (*argv[1] == 's' || *argv[1] == 'p') {
         // Poweroff may overlap the periodic snapshot. Serialize both saves.
         int lock = open_at(AT_FDCWD, "/tmp/.epix-storage-lock", WRONLY | CREATE | NOFOLLOW, 0600);
-        char path[512];
-        const unsigned char end = END;
         if (lock >= 0 && system_call(FLOCK, lock, 2, 0, 0, 0) == 0) {
-            ok = storage(&stream, STORAGE_BEGIN) == 0 && save_dir(&stream, root, path, 0, 0) &&
-                 push(&stream, &end, 1) && flush(&stream) && storage(&stream, STORAGE_COMMIT) == 0;
+            ok = save(&stream, root, *argv[1] == 'p');
         }
         if (lock >= 0) close_fd(lock);
     } else if (*argv[1] == 'r') {
@@ -253,6 +284,6 @@ int main(int argc, char **argv) {
         }
     }
     close_fd(root);
-    if (!ok) print("Persistent storage could not complete. Check the 2 MiB storage limit.\n");
+    if (!ok) print("Persistent storage could not complete. Check the selected storage quota.\n");
     return !ok;
 }

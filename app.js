@@ -7,6 +7,13 @@
   const minimumVersion = "0.7.1";
   let command, session, terminal, awaitingApproval = false;
   let upgradeRequired = false;
+  let reconnectPending = false;
+  const mib = 1024 * 1024;
+  const settings = el("resource-settings");
+  const fields = [...settings.querySelectorAll("input")];
+  let localData = {};
+  let resources = null;
+  let preferredMemory;
 
   function checkVersion(value) {
     const version = typeof value === "string" ? value.trim().replace(/^v/i, "") : "";
@@ -46,23 +53,118 @@
     el("message").hidden = !text;
   }
 
-  function updateSessionDescription() {
+  // Preferences live in the wrapper's storage for this Xite and identity.
+  // They never authorize a grant. The wrapper compares every boot to EVX.
+  function restoreSettings(data) {
+    localData = data && typeof data === "object" && !Array.isArray(data) ? data : {};
+    const saved = localData.linuxSettings;
+    const limits = saved?.resources;
+    resources = limits && fields.every(field => {
+      const value = limits[field.id];
+      const min = field.id === "memory-mib" ? limits["ram-mib"] + 1 : Number(field.min);
+      return Number.isInteger(value) && value >= min && value <= Number(field.max);
+    }) ? limits : null;
+    el("runtime").value = saved?.runtime === "infinite" ? "infinite" : "timed";
+    el("storage").value = saved?.storage === "persistent" ? "persistent" : "temporary";
+    updateSessionDescription();
+  }
+
+  async function savePreferences() {
+    updateSessionDescription();
+    localData.linuxSettings = { runtime: el("runtime").value, storage: el("storage").value, resources };
+    try {
+      await command("wrapperSetLocalStorage", localData);
+    } catch {
+      message("Couldn’t save settings on this device. Your changes apply until you reload.");
+    }
+  }
+
+  function updateSessionDescription(info) {
     const infinite = el("runtime").value === "infinite";
     const persistent = el("storage").value === "persistent";
-    const runtime = infinite ? "Boot a BusyBox shell without a time limit. EVX resource limits still apply."
-      : "Boot a BusyBox shell for up to 5 minutes.";
-    const storage = persistent ? "Files in /root stay for the next persistent session. Other files are temporary."
+    const seconds = info?.resource_limits?.wall_seconds ?? resources?.["wall-seconds"] ?? 300;
+    const duration = seconds % 60 ? seconds + " seconds" : seconds / 60 + (seconds === 60 ? " minute" : " minutes");
+    const ram = info?.guest_ram_bytes ? info.guest_ram_bytes / mib : resources?.["ram-mib"] ?? 32;
+    el("ram-label").textContent = ram + " MiB RAM";
+    el("timed-label").textContent = duration;
+    el("runtime-description").textContent = infinite ? "Boot a BusyBox shell without a time limit. EVX resource limits still apply."
+      : `Boot a BusyBox shell for up to ${duration}.`;
+    el("storage-description").textContent = persistent ? "Files in /root stay for the next persistent session. Other files are temporary."
       : "Files disappear when the session ends.";
-    el("runtime-description").textContent = runtime;
-    el("storage-description").textContent = storage;
-    el("next-session-description").textContent = runtime + " " + storage;
+  }
+
+  function updateModes() {
+    const infinite = el("settings-runtime").value === "infinite";
+    const persistent = el("settings-storage").value === "persistent";
+    for (const [field, disabled] of [[el("wall-seconds"), infinite], [el("storage-mib"), !persistent]]) {
+      if (disabled && !field.validity.valid) field.value = resources?.[field.id] ?? field.defaultValue;
+      field.disabled = disabled;
+    }
+    el("no-deadline").hidden = !infinite;
+    el("no-storage").hidden = persistent;
+    el("time-hint").textContent = infinite ? "Other limits still apply" : "60 to 600 seconds";
+    el("quota-hint").textContent = persistent ? "1 to 4 MiB for /root" : "Files are temporary";
+  }
+
+  function updateMemory() {
+    const ram = el("ram-mib");
+    if (!ram.validity.valid) return;
+    const memory = el("memory-mib");
+    memory.min = ram.valueAsNumber + 1;
+    memory.value = Math.max(preferredMemory, Number(memory.min));
+    el("ram-hint").textContent = preferredMemory < Number(memory.min)
+      ? `Wasm memory raised to ${memory.min} MiB` : "32 to 128 MiB";
+    el("memory-hint").textContent = `${memory.min} to 192 MiB, including Linux RAM`;
+  }
+
+  function populateSettings(defaults) {
+    for (const field of fields) {
+      field.value = defaults ? field.defaultValue : resources?.[field.id] ?? field.defaultValue;
+    }
+    el("settings-runtime").value = defaults ? "timed" : el("runtime").value;
+    el("settings-storage").value = defaults ? "temporary" : el("storage").value;
+    preferredMemory = el("memory-mib").valueAsNumber;
+    updateModes();
+    updateMemory();
+  }
+
+  function saveSettings() {
+    for (const field of fields) {
+      if (!field.checkValidity()) {
+        if (field.closest("details")) el("advanced-settings").open = true;
+        field.reportValidity();
+        return;
+      }
+    }
+    resources = Object.fromEntries(fields.map(field => [field.id, field.valueAsNumber]));
+    el("runtime").value = el("settings-runtime").value;
+    el("storage").value = el("settings-storage").value;
+    settings.close();
+    message();
+    void savePreferences();
+  }
+
+  function resourceLimits(persistent) {
+    return {
+      memory_bytes: resources["memory-mib"] * mib,
+      fuel: resources["fuel-billions"] * 1e9,
+      host_calls: resources["host-calls"],
+      storage_bytes: persistent ? resources["storage-mib"] * mib : 0,
+      wall_seconds: resources["wall-seconds"],
+      host_call_seconds: resources["call-seconds"],
+      process_cpu_seconds: resources["cpu-seconds"],
+      process_rss_bytes: resources["rss-mib"] * mib
+    };
   }
 
   function controls() {
     const busy = Boolean(awaitingApproval || session || !command || upgradeRequired);
     el("boot").disabled = el("restart").disabled = busy;
-    el("runtime").disabled = el("storage").disabled = busy;
-    el("next-session-description").hidden = !terminal || Boolean(session);
+    el("runtime").disabled = el("storage").disabled = el("settings").disabled = busy || reconnectPending;
+    el("settings").title = session ? "Stop Linux to change resource settings" : "Resource settings";
+    if (settings.open && el("settings").disabled) settings.close();
+    el("boot-label").textContent = reconnectPending ? "Reconnect" : "Boot Linux";
+    el("restart").textContent = reconnectPending ? "Reconnect" : "Boot again";
     el("copy").disabled = !command;
     el("stop").hidden = el("keys").hidden = !session;
     el("remaining").hidden = !session || session.unlimited;
@@ -72,7 +174,8 @@
     el("restart").hidden = !terminal || Boolean(session);
     main.classList.toggle("live", Boolean(session));
     if (!session) {
-      let status = awaitingApproval ? "Review in EpixNet" : "Stopped";
+      let status = reconnectPending ? "Ready to reconnect" : "Stopped";
+      if (awaitingApproval) status = "Review in EpixNet";
       if (upgradeRequired) status = "Update required";
       if (!command) status = "Offline";
       el("status").textContent = status;
@@ -119,8 +222,21 @@
     session.resize?.disconnect();
     if (terminal) terminal.options.disableStdin = true;
     session = null;
+    restoreSettings(localData);
     controls();
-    message(reason);
+    if (reason === "Guest exited with status 3.") {
+      message("Linux couldn’t save the latest changes in /root. Check the storage quota. Your previous save is intact.");
+    } else if (/observed process CPU limit/i.test(reason)) {
+      message("Linux reached its CPU limit. Increase CPU time in Resource settings for a longer session.");
+    } else if (/observed process RSS limit/i.test(reason)) {
+      message("Linux reached its worker memory limit. Increase Worker memory under Advanced EVX limits.");
+    } else if (/host call budget|worker IPC call budget/i.test(reason)) {
+      message("Linux used all its host calls. Review Host calls under Advanced EVX limits.");
+    } else if (/fuel exhausted|out of fuel/i.test(reason)) {
+      message("Linux ran out of instruction fuel. Review Instruction fuel under Advanced EVX limits.");
+    } else {
+      message(reason);
+    }
   }
 
   async function poll(current) {
@@ -148,12 +264,23 @@
     }
   }
 
+  function handleResume(info) {
+    reconnectPending = info?.running === true;
+    if (info?.terminal) {
+      attach(info);
+      return true;
+    }
+    controls();
+    return reconnectPending;
+  }
+
   function attach(info) {
+    reconnectPending = false;
     const unlimited = info.unlimited_runtime === true;
     session = { id: info.terminal, input: "", stopping: false, unlimited };
     el("runtime").value = unlimited ? "infinite" : "timed";
     el("storage").value = info.persistent_storage === true ? "persistent" : "temporary";
-    updateSessionDescription();
+    updateSessionDescription(info);
     if (!unlimited) {
       const end = performance.now() + info.wall_seconds * 1000;
       const tick = () => {
@@ -176,6 +303,12 @@
     message();
     controls();
     try {
+      if (reconnectPending) {
+        if (!handleResume(await command("evxResumeTerminal", { recover: true }))) {
+          message("The previous Linux session ended.");
+        }
+        return;
+      }
       const options = {
         unlimited_runtime: el("runtime").value === "infinite",
         persistent_storage: el("storage").value === "persistent"
@@ -184,12 +317,20 @@
         program: options.persistent_storage ? "linux-persistent" : "linux",
         boot_intent: true
       };
-      if (options.unlimited_runtime || options.persistent_storage) {
+      if (resources || options.unlimited_runtime || options.persistent_storage) {
         const inspection = await command("evxInspect");
         if (inspection?.host?.terminal_options !== true) {
           return message("Update EpixNet to use the selected session options.");
         }
-        request.terminal_options = options;
+        if (resources && inspection.host.terminal_resources === true) {
+          options.guest_ram_bytes = resources["ram-mib"] * mib;
+          options.resource_limits = resourceLimits(options.persistent_storage);
+        } else if (resources && fields.some(field => resources[field.id] !== Number(field.defaultValue))) {
+          return message("Update EpixNet to use custom resource settings or choose Use defaults.");
+        }
+        if (options.resource_limits || options.unlimited_runtime || options.persistent_storage) {
+          request.terminal_options = options;
+        }
       }
       const grant = await command("evxRequest", request);
       if (!grant?.granted) return message("Boot cancelled. No terminal was started.");
@@ -197,13 +338,19 @@
         return message("This node did not start a terminal. Check EVX support in EpixNet.");
       }
       if (options.unlimited_runtime !== (grant.unlimited_runtime === true) ||
-          options.persistent_storage !== (grant.persistent_storage === true)) {
+          options.persistent_storage !== (grant.persistent_storage === true) ||
+          (options.resource_limits && (options.guest_ram_bytes !== grant.guest_ram_bytes ||
+            Object.entries(options.resource_limits).some(([key, value]) => grant.resource_limits?.[key] !== value)))) {
         await command("evxTerminal", { terminal: grant.terminal, input: "", stop: true });
         return message("EpixNet did not start Linux with the selected settings.");
       }
       attach(grant);
     } catch (error) {
       if (session) await stop();
+      if (!session && /terminal already running/.test(error.message)) {
+        const existing = await command?.("evxResumeTerminal").catch(() => null);
+        if (handleResume(existing)) return;
+      }
       message(error.message);
     } finally {
       awaitingApproval = false;
@@ -225,7 +372,27 @@
     }
   }
 
-  el("runtime").onchange = el("storage").onchange = updateSessionDescription;
+  el("runtime").onchange = el("storage").onchange = savePreferences;
+  el("settings").onclick = () => {
+    populateSettings(false);
+    el("advanced-settings").open = false;
+    settings.showModal();
+    settings.querySelector(".settings-body").scrollTop = 0;
+  };
+  el("settings-runtime").onchange = el("settings-storage").onchange = updateModes;
+  el("ram-mib").oninput = updateMemory;
+  el("memory-mib").oninput = event => {
+    if (event.target.validity.valid) {
+      preferredMemory = event.target.valueAsNumber;
+      el("ram-hint").textContent = "32 to 128 MiB";
+    }
+  };
+  el("save-settings").onclick = saveSettings;
+  el("reset-settings").onclick = () => populateSettings(true);
+  el("close-settings").onclick = el("cancel-settings").onclick = () => settings.close();
+  settings.onkeydown = event => {
+    if (event.key === "Enter" && event.target.tagName === "INPUT") saveSettings();
+  };
   el("boot").onclick = el("restart").onclick = boot;
   el("stop").onclick = stop;
   el("terminal").onclick = () => terminal.focus();
@@ -276,19 +443,21 @@
 
   connectXite(async cmd => {
     try {
-      const [site, server] = await Promise.all([
+      const [site, server, preferences] = await Promise.all([
         cmd("siteInfo"),
-        cmd("serverInfo").catch(() => null)
+        cmd("serverInfo").catch(() => null),
+        cmd("wrapperGetLocalStorage").catch(() => null)
       ]);
       const address = site.content?.address || site.address;
       if (!addressPattern.test(address)) throw new Error("Missing EpixNet Xite address.");
       el("copy").dataset.address = address;
+      restoreSettings(preferences);
       showCompatibility(server);
       const existing = upgradeRequired ? null : await cmd("evxResumeTerminal").catch(() => null);
       command = cmd;
       controls();
       message();
-      if (existing?.terminal) attach(existing);
+      handleResume(existing);
     } catch (error) {
       disconnected(error.message);
     }

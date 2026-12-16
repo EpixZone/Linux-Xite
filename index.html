@@ -46,7 +46,7 @@
         <span id="storage-description">Files disappear when the session ends.</span></p>
       <button id="boot" aria-describedby="boot-hint" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 13 8-13 8z" fill="currentColor"/></svg>
-        <span>Boot Linux</span>
+        <span id="boot-label">Boot Linux</span>
       </button>
       <small id="boot-hint">Waiting for EpixNet to connect…</small>
     </section>
@@ -64,12 +64,12 @@
     <div class="machine-footer">
       <div class="specs mono">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 5V2m6 3V2M9 22v-3m6 3v-3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
-        RISC-V 32 <span></span> 32 MiB RAM <span></span> EVX
+        RISC-V 32 <span></span> <span id="ram-label">32 MiB RAM</span> <span></span> EVX
       </div>
       <div id="session-settings">
         <label for="runtime">Runtime</label>
         <select id="runtime" aria-describedby="runtime-description" disabled>
-          <option value="timed">5 minutes</option>
+          <option value="timed" id="timed-label">5 minutes</option>
           <option value="infinite">Infinite</option>
         </select>
         <label for="storage">Storage</label>
@@ -77,11 +77,135 @@
           <option value="temporary">Temporary</option>
           <option value="persistent">Persistent</option>
         </select>
+        <button type="button" id="settings" aria-label="Resource settings" aria-haspopup="dialog" title="Resource settings" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9.6 4.4 10.1 2h3.8l.5 2.4 2.1 1.2 2.4-.7 1.9 3.3-1.8 1.7v4.2l1.8 1.7-1.9 3.3-2.4-.7-2.1 1.2-.5 2.4h-3.8l-.5-2.4-2.1-1.2-2.4.7-1.9-3.3L5 14.1V9.9L3.2 8.2l1.9-3.3 2.4.7z"/>
+            <circle cx="12" cy="12" r="3.4"/>
+          </svg>
+        </button>
       </div>
-      <output id="next-session-description" aria-live="polite" hidden></output>
     </div>
   </main>
 
+
+  <dialog id="resource-settings" aria-labelledby="settings-title" aria-describedby="settings-note">
+    <div class="settings-heading">
+      <div>
+        <h2 id="settings-title">Resource settings</h2>
+        <p id="settings-note">Saved on this device for your next boot.</p>
+      </div>
+      <button type="button" id="close-settings" aria-label="Close settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="settings-body">
+      <div class="resource-row">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 9v4m4-4v4m4-4v4m4-4v4M6 17v2m4-2v2m4-2v2m4-2v2"/></svg>
+        <div>
+          <label for="ram-mib">Linux RAM</label>
+          <small id="ram-hint">32 to 128 MiB</small>
+        </div>
+        <div class="unit">
+          <input id="ram-mib" type="number" inputmode="numeric" min="32" max="128" value="32" aria-describedby="ram-hint" required>MiB
+        </div>
+      </div>
+      <div class="resource-row">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 5V2m6 3V2M9 22v-3m6 3v-3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
+        <div>
+          <label for="cpu-seconds">CPU time</label>
+          <small id="cpu-hint">1 to 180 seconds of CPU use</small>
+        </div>
+        <div class="unit">
+          <input id="cpu-seconds" type="number" inputmode="numeric" min="1" max="180" value="60" aria-describedby="cpu-hint" required>sec
+        </div>
+      </div>
+      <div class="resource-row with-mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+        <div>
+          <label for="settings-runtime">Runtime</label>
+          <small id="time-hint">60 to 600 seconds</small>
+        </div>
+        <select id="settings-runtime" aria-describedby="time-hint">
+          <option value="timed">Timed</option>
+          <option value="infinite">Infinite</option>
+        </select>
+        <span id="no-deadline" class="inactive-limit" hidden>No deadline</span>
+        <div class="unit">
+          <input id="wall-seconds" type="number" inputmode="numeric" min="60" max="600" value="300" aria-label="Runtime in seconds" aria-describedby="time-hint" required>sec
+        </div>
+      </div>
+      <div class="resource-row with-mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14 5.7 5h12.6l3.7 9"/><rect x="2" y="13" width="20" height="6" rx="1.8"/><path d="M6 16h.1m3 0h.1"/></svg>
+        <div>
+          <label for="settings-storage">Storage</label>
+          <small id="quota-hint">Files are temporary</small>
+        </div>
+        <select id="settings-storage" aria-describedby="quota-hint">
+          <option value="temporary">Temporary</option>
+          <option value="persistent">Persistent</option>
+        </select>
+        <span id="no-storage" class="inactive-limit">RAM only</span>
+        <div class="unit">
+          <input id="storage-mib" type="number" inputmode="numeric" min="1" max="4" value="2" aria-label="Persistent storage in MiB" aria-describedby="quota-hint" required>MiB
+        </div>
+      </div>
+      <details id="advanced-settings">
+        <summary>Advanced EVX limits <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <p class="limits-note">Very low limits can stop Linux before it boots or saves your files.</p>
+        <div class="resource-row">
+          <div>
+            <label for="memory-mib">Wasm memory</label>
+            <small id="memory-hint">At least 1 MiB above Linux RAM</small>
+          </div>
+          <div class="unit">
+            <input id="memory-mib" type="number" inputmode="numeric" min="33" max="192" value="64" aria-describedby="memory-hint" required>MiB
+          </div>
+        </div>
+        <div class="resource-row">
+          <div>
+            <label for="rss-mib">Worker memory</label>
+            <small id="rss-hint">Resident memory, up to 1,024 MiB</small>
+          </div>
+          <div class="unit">
+            <input id="rss-mib" type="number" inputmode="numeric" min="16" max="1024" value="512" aria-describedby="rss-hint" required>MiB
+          </div>
+        </div>
+        <div class="resource-row">
+          <div>
+            <label for="fuel-billions">Instruction fuel</label>
+            <small id="fuel-hint">Up to 1,000 billion fuel units</small>
+          </div>
+          <div class="unit">
+            <input id="fuel-billions" type="number" inputmode="numeric" min="1" max="1000" value="300" aria-describedby="fuel-hint" required>billion
+          </div>
+        </div>
+        <div class="resource-row">
+          <div>
+            <label for="host-calls">Host calls</label>
+            <small id="calls-hint">Up to 16,384 calls per boot</small>
+          </div>
+          <div class="unit">
+            <input id="host-calls" type="number" inputmode="numeric" min="1" max="16384" value="16000" aria-describedby="calls-hint" required>calls
+          </div>
+        </div>
+        <div class="resource-row">
+          <div>
+            <label for="call-seconds">Call timeout</label>
+            <small id="call-hint">Up to 30 seconds per host call</small>
+          </div>
+          <div class="unit">
+            <input id="call-seconds" type="number" inputmode="numeric" min="1" max="30" value="5" aria-describedby="call-hint" required>sec
+          </div>
+        </div>
+      </details>
+      <p class="settings-help">Higher limits and new permissions need your approval.</p>
+    </div>
+    <div class="settings-actions">
+      <button type="button" id="reset-settings">Use defaults</button>
+      <button type="button" id="cancel-settings">Cancel</button>
+      <button type="button" id="save-settings">Save settings</button>
+    </div>
+  </dialog>
 
   <dialog id="upgrade" aria-labelledby="upgrade-title" aria-describedby="upgrade-text">
     <h2 id="upgrade-title">EpixNet update required</h2>
