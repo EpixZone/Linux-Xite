@@ -30,7 +30,9 @@ if [[ ! -x "$server" || ! -x "$(dirname "$server")/evx-worker" ]]; then
   echo "Build epix-server and evx-worker together first. See README.md." >&2
   exit 1
 fi
-if [[ ! "$address" =~ ^epix1[a-z0-9]{38}$ || ! -f "$bundle" ]]; then
+# Check the filename shape here. siteVerify checks the signed Xite below.
+if [[ "$bundle" != *.zip || ! "$address" =~ ^epix1[023456789acdefghjklmnpqrstuvwxyz]+$ || ! -f "$bundle" ]] ||
+    (( ${#address} != 43 && ${#address} != 63 )); then
   echo "Supply the signed starter ZIP named after its Xite address." >&2
   exit 1
 fi

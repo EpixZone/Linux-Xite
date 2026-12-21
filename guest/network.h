@@ -57,6 +57,25 @@ static void socket_exchange(struct Network *msg) {
     exchange(append(with_handle(msg, "close", handle), "}"));
 }
 
+// The EVX broker authenticates the sender. Copy only a complete Xite
+// address to the guest terminal, with no truncation or control characters.
+static int copy_sender(char *endpoint, const char *sender) {
+    if (!sender) return 0;
+    unsigned i = 0;
+    for (; i < 5; i++) {
+        if (sender[i] != "epix1"[i]) return 0;
+        endpoint[i] = sender[i];
+    }
+    for (; i < 63 && sender[i] != '"'; i++) {
+        char c = sender[i];
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z')) return 0;
+        endpoint[i] = c;
+    }
+    if ((i != 43 && i != 63) || sender[i] != '"') return 0;
+    endpoint[i] = 0;
+    return 1;
+}
+
 static void receive_and_echo(struct Network *msg) {
     if (!exchange(append(request, "{\"op\":\"epix.connect\",\"action\":\"receive\",\"wait_ms\":1000}"))) {
         if (field("\"error\":\"no message\"")) msg->result = NO_MESSAGE;
@@ -65,14 +84,7 @@ static void receive_and_echo(struct Network *msg) {
     }
     uint32_t id;
     const char *sender = field("\"address\":\"");
-    if (!sender || !numeric_field("\"id\":", &id) || !receive_data(msg)) return;
-    for (unsigned i = 0; i < 43; i++) {
-        char c = sender[i];
-        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z')) return;
-        msg->endpoint[i] = c;
-    }
-    if (sender[43] != '"') return;
-    msg->endpoint[43] = 0;
+    if (!copy_sender(msg->endpoint, sender) || !numeric_field("\"id\":", &id) || !receive_data(msg)) return;
     char *end = decimal(append(request, "{\"op\":\"epix.connect\",\"action\":\"reply\",\"id\":"), id);
     if (exchange(payload(end, msg))) msg->result = READY;
     else broker_error(msg->error);

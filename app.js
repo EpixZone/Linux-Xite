@@ -3,7 +3,6 @@
 (() => {
   const el = id => document.getElementById(id);
   const main = document.querySelector("main");
-  const addressPattern = /^epix1[023456789acdefghjklmnpqrstuvwxyz]{38}$/;
   const minimumVersion = "0.7.1";
   let command, session, terminal, awaitingApproval = false;
   let upgradeRequired = false;
@@ -449,7 +448,7 @@
         cmd("wrapperGetLocalStorage").catch(() => null)
       ]);
       const address = site.content?.address || site.address;
-      if (!addressPattern.test(address)) throw new Error("Missing EpixNet Xite address.");
+      if (!isXiteAddress(address)) throw new Error("Missing or invalid EpixNet Xite address.");
       el("copy").dataset.address = address;
       restoreSettings(preferences);
       showCompatibility(server);

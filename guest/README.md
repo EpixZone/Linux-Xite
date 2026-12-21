@@ -16,7 +16,7 @@ Clang and LLD 21.1.8 produced these checksums.
 
 | File | SHA-256 |
 | --- | --- |
-| build/linux.wasm | 26d7f03f498228f49fb67a221a298e81d146ed87835f3016f66e2da799e76b3c |
+| build/linux.wasm | 399b359eb3126660c85a2717132c3be3eaaee5d8ee40a12757204cfa76ca67cf |
 | build/Image | 2a4ff99abd53b8d36e5e5376995055f5a9e6314da5d8a7ca45610400818a3c96 |
 
 ## How it runs
