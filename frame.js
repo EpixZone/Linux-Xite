@@ -37,11 +37,11 @@ function wrapperOrigins() {
   // corresponding wrapper on NAME.epix or its bare address may connect.
   const content = /^([a-z0-9-]+)\.content\.epix$/.exec(location.hostname);
   // Native addresses fill the entire DNS label, leaving no room for epix-.
-  const local = /^(epix-)?([^.]+)\.localhost$/.exec(location.hostname);
+  const [, prefix, localAddress] = /^(epix-)?([^.]+)\.localhost$/.exec(location.hostname) || [];
   if (content) {
     addHost(content[1] + ".epix");
     if (isXiteAddress(content[1])) addHost(content[1]);
-  } else if (local && local[2].length === (local[1] ? 43 : 63) && isXiteAddress(local[2])) {
+  } else if (localAddress?.length === (prefix ? 43 : 63) && isXiteAddress(localAddress)) {
     for (const host of ["127.0.0.1", "localhost", "[::1]"]) addHost(host);
   } else {
     origins.add(location.origin);
