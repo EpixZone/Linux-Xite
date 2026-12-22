@@ -21,8 +21,9 @@ if (!process.argv[2]) throw new Error("Supply the signed starter ZIP path");
 // The argument selects an existing build. Only regular, address-named
 // files from this project's output directory may reach the node CLI.
 const requested = resolve(process.argv[2]);
+const xiteAddress = /^epix1(?:[a-z0-9]{38}|[a-z0-9]{58})$/;
 const selected = fs.readdirSync(dist, { withFileTypes: true }).find(entry =>
-  entry.isFile() && /^epix1[a-z0-9]{38}\.zip$/.test(entry.name) &&
+  entry.isFile() && entry.name.endsWith(".zip") && xiteAddress.test(basename(entry.name, ".zip")) &&
   join(dist, entry.name) === requested
 );
 if (!selected) throw new Error("Select a signed epix1 ZIP from dist/");
@@ -162,7 +163,7 @@ async function createClone(node) {
   // Use the dashboard's clone command without fetching the dashboard in
   // this isolated network. EVX permissions still go through the browser.
   const { address } = admin(node, starter, "siteClone", { address: starter, redirect: false });
-  assert.match(address, /^epix1[a-z0-9]{38}$/);
+  assert.match(address, xiteAddress);
   assert.notEqual(address, starter);
   await node.page.goto("http://127.0.0.1:" + node.ui + "/" + address + "/");
   await node.frame.locator("#boot:enabled").waitFor();

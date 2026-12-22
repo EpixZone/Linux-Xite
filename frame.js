@@ -1,5 +1,31 @@
 "use strict";
 
+// Legacy Xites encode 20 bytes with Bech32. Native Xites encode 32 bytes
+// with Bech32m, leaving four zero bits in the last data word.
+function isXiteAddress(address) {
+  if (typeof address !== "string" || !address.startsWith("epix1")) return false;
+  const native = address.length === 63;
+  if (!native && address.length !== 43) return false;
+  const alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  const words = [3, 3, 3, 3, 0, 5, 16, 9, 24]; // expanded "epix" prefix
+  for (const char of address.slice(5)) {
+    const word = alphabet.indexOf(char);
+    if (word < 0) return false;
+    words.push(word);
+  }
+  if (native && (words.at(-7) & 15)) return false;
+  const generators = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let checksum = 1;
+  for (const word of words) {
+    const high = checksum >>> 25;
+    checksum = ((checksum & 0x1ffffff) << 5) ^ word;
+    for (let bit = 0; bit < 5; bit++) {
+      if ((high >>> bit) & 1) checksum ^= generators[bit];
+    }
+  }
+  return checksum === (native ? 0x2bc830a3 : 1);
+}
+
 function wrapperOrigins() {
   const wrapper = new URL(location.href);
   const origins = new Set();
@@ -8,12 +34,14 @@ function wrapperOrigins() {
     origins.add(wrapper.origin);
   }
   // Epix Browser isolates the page at NAME.content.epix. Only the
-  // corresponding wrapper on NAME.epix may receive the handshake.
+  // corresponding wrapper on NAME.epix or its bare address may connect.
   const content = /^([a-z0-9-]+)\.content\.epix$/.exec(location.hostname);
+  // Native addresses fill the entire DNS label, leaving no room for epix-.
+  const [, prefix, localAddress] = /^(epix-)?([^.]+)\.localhost$/.exec(location.hostname) || [];
   if (content) {
     addHost(content[1] + ".epix");
-    if (/^epix1[a-z0-9]{38}$/.test(content[1])) addHost(content[1]);
-  } else if (/^epix-epix1[a-z0-9]{38}\.localhost$/.test(location.hostname)) {
+    if (isXiteAddress(content[1])) addHost(content[1]);
+  } else if (localAddress?.length === (prefix ? 43 : 63) && isXiteAddress(localAddress)) {
     for (const host of ["127.0.0.1", "localhost", "[::1]"]) addHost(host);
   } else {
     origins.add(location.origin);

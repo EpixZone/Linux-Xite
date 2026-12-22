@@ -10,6 +10,9 @@ assert.deepEqual(WebAssembly.Module.imports(module), [
 ])
 
 const clone = 'epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs'
+const hybrid = 'epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adzssg3m5n'
+const destinations = [clone, hybrid]
+const senders = [clone, hybrid, clone + 'x', hybrid + 'x']
 const probes = []
 const actions = []
 const b64 = text => Buffer.from(text).toString('base64')
@@ -21,6 +24,7 @@ const commands = [
   'cat /tmp/proof | grep shell',
   'ping -c 2 example.org',
   'ping ' + clone,
+  'ping ' + hybrid,
   'ping denied.example || echo failed',
   "ping 'bad/target'",
   'ping -c 999 example.org',
@@ -29,7 +33,11 @@ const commands = [
   'net tcp example.org 1234 fail || echo offline',
   'net get "https://example.org/page?foo=bar"',
   'net send ' + clone + ' "hello peer"',
+  'net send ' + hybrid + ' "hello peer"',
   'net listen',
+  'net listen',
+  'net listen || echo rejected-short',
+  'net listen || echo rejected-long',
   'net udp example.org 65536 invalid',
   'net get \'https://example.org/"bad\' || echo blocked',
   'sleep 10 && echo complete',
@@ -87,14 +95,14 @@ function socketExchange(req) {
 
 function peerExchange(req) {
   if (req.action === 'request') {
-    assert.equal(req.address, clone)
+    assert.equal(req.address, destinations.shift())
     assert.equal(req.data_b64, b64('hello peer'))
     return { ok: true, data_b64: b64('peer reply'), bytes: 10 }
   }
   if (req.action === 'receive') {
     assert.equal(req.wait_ms, 1000)
     assert.ok(output.includes('Waiting for one EpixNet message'), 'listener must announce readiness before waiting')
-    if (listening) return { ok: true, id: 123, address: clone, data_b64: incoming }
+    if (listening) return { ok: true, id: 123, address: senders.shift(), data_b64: incoming }
     listening = true
     return { ok: false, error: 'no message' }
   }
@@ -155,6 +163,7 @@ assert.match(output, /Linux version 6\.1\.14 .*riscv32/)
 assert.match(output, /\r\nshell-test\r\n/)
 assert.match(output, /reply from example\.org: seq=2 time=12\.345 ms/)
 assert.ok(output.includes('reply from ' + clone))
+assert.ok(output.includes('reply from ' + hybrid))
 assert.match(output, /ping: network denied\r\n1 transmitted, 0 received\r\nfailed/)
 assert.equal(output.match(/Usage: ping/g)?.length, 2)
 assert.equal(output.match(/Usage: net/g)?.length, 1)
@@ -165,17 +174,23 @@ assert.match(output, /HTTP 200 \(truncated\)\r\nx{2796}body/)
 assert.match(output, /\r\nblocked\r\n/)
 assert.match(output, /\r\npeer reply\r\n/)
 assert.ok(output.includes('Echoed to ' + clone + '\r\ngreeting.[31m.from another clone\r\n'))
+assert.ok(output.includes('Echoed to ' + hybrid + '\r\ngreeting.[31m.from another clone\r\n'))
+assert.match(output, /net: exchange failed\r\nrejected-short/)
+assert.match(output, /net: exchange failed\r\nrejected-long/)
 assert.doesNotMatch(output, /\x1b\[31m/)
 assert.deepEqual(actions, [
   'network.tcp.open', 'network.tcp.send', 'network.tcp.receive', 'network.tcp.close',
   'network.udp.open', 'network.udp.send', 'network.udp.receive', 'network.udp.close',
   'network.tcp.open', 'network.tcp.send', 'network.tcp.close',
-  'epix.connect.request', 'epix.connect.receive', 'epix.connect.receive', 'epix.connect.reply',
+  'epix.connect.request', 'epix.connect.request',
+  'epix.connect.receive', 'epix.connect.receive', 'epix.connect.reply',
+  'epix.connect.receive', 'epix.connect.reply',
+  'epix.connect.receive', 'epix.connect.receive',
 ])
 assert.ok(interrupted)
 assert.doesNotMatch(output, /\r\ncomplete\r\n/)
 assert.match(output, /Power down/)
-assert.deepEqual(probes, ['example.org', 'example.org', clone, 'denied.example'])
+assert.deepEqual(probes, ['example.org', 'example.org', clone, hybrid, 'denied.example'])
 assert.ok(idle > 0)
 // A malformed boot setting must fail before allocating any guest memory.
 for (const guest_ram_bytes of [0, (32 << 20) - 1, (64 << 20) + 1, 129 << 20, 2 ** 32 + (32 << 20)]) {

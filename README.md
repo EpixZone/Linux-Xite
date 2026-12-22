@@ -59,6 +59,11 @@ on the EpixNet dashboard. Open **Actions (⋯)** on its row and choose
 **Clone**. Keep the node profile to retain the clone’s signing key. Boot
 the clone using the same steps above.
 
+Linux.epix accepts both 43-character legacy Xite addresses and 63-character
+hybrid addresses. Use an EpixNet node with hybrid Xite support on both
+ends when either peer has a 63-character address. Copy the entire address
+for `ping` and `net send`.
+
 See the [clone page](docs/clone.png) and [resource settings](docs/settings.png).
 
 The steps above run inside EpixNet. The launcher below is optional and

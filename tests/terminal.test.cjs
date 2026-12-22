@@ -5,9 +5,9 @@ const { test } = require("node:test");
 const { join } = require("node:path");
 const { chromium } = require("playwright");
 
-const address = "epix1" + "q".repeat(38);
+const { legacy: address, hybrid } = require("./addresses.cjs");
 
-async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.1" }, owned = false } = {}) {
+async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.1" }, owned = false, xite = address } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -60,22 +60,51 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
       }
     });
     document.body.append(frame);
-  }, { address, content, server, owned });
+  }, { address: xite, content, server, owned });
   const frame = page.frameLocator("iframe");
   await frame.locator("#status").filter({ hasText: /Stopped|Offline|Update required/ }).waitFor({ timeout: 5000 });
   const grant = () => page.evaluate(() => { window.grant = { granted: true, terminal: "session", wall_seconds: 300 }; });
   return { page, frame, grant };
 }
 
-test("Epix Browser connects the isolated content host to its own approval prompt", async t => {
+for (const xite of [address, hybrid]) {
+  const local = xite === hybrid ? xite : "epix-" + xite;
+  const native = `https://${xite}.content.epix`;
+  for (const [mode, wrapper, content] of [
+    ["Epix Browser", `https://${xite}.epix`, native],
+    ["bare address", `https://${xite}`, native],
+    ["local node", "http://127.0.0.1:42222", `http://${local}.localhost:42222`]
+  ]) {
+    test(`${mode} connects the ${xite.length}-character Xite to its own approval prompt`, async t => {
+      const { page, frame } = await open(t, { xite, wrapper, content });
+      assert.equal(await frame.locator("#copy").getAttribute("data-address"), xite);
+      await frame.locator("#boot").click({ timeout: 3000 });
+      await frame.getByText(/Boot cancelled/).waitFor();
+      const commands = await page.evaluate(() => calls.map(c => c.cmd));
+      assert.deepEqual(commands.filter(cmd => cmd.startsWith("evx")), ["evxResumeTerminal", "evxRequest"]);
+    });
+  }
+}
+
+test("a hybrid Xite rejects a local wrapper on a different port", async t => {
   const { page, frame } = await open(t, {
-    wrapper: `https://${address}.epix`, content: `https://${address}.content.epix`
+    wrapper: "http://localhost:42223", content: `http://${hybrid}.localhost:42222`, xite: hybrid
   });
-  assert.equal(await frame.locator("#copy").getAttribute("data-address"), address);
-  await frame.locator("#boot").click({ timeout: 3000 });
-  await frame.getByText(/Boot cancelled/).waitFor();
-  const commands = await page.evaluate(() => calls.map(c => c.cmd));
-  assert.deepEqual(commands.filter(cmd => cmd.startsWith("evx")), ["evxResumeTerminal", "evxRequest"]);
+  assert.equal(await frame.locator("#status").innerText(), "Offline");
+  assert.deepEqual(await page.evaluate(() => calls), []);
+});
+
+test("an invalid hybrid checksum cannot reach EVX", async t => {
+  const { page, frame } = await open(t, { xite: hybrid.slice(0, -1) + "q" });
+  assert.equal(await frame.locator("#status").innerText(), "Offline");
+  assert.ok(await frame.locator("#boot").isDisabled());
+  assert.ok(!await page.evaluate(() => calls.some(c => c.cmd.startsWith("evx"))));
+  const invalid = [
+    address.slice(0, -1) + "q", hybrid.toUpperCase(), hybrid.slice(0, -1), hybrid + "p",
+    "epix1qyqszqgpqyqszqgpqyqszqgpqyqszqgpjyl809", // 20-byte Bech32m
+    "epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adz3d79wfp" // nonzero padding
+  ];
+  assert.ok(!await frame.locator("body").evaluate((_, values) => values.some(isXiteAddress), invalid));
 });
 
 test("an unrelated Epix host cannot receive the nonce or request a boot", async t => {
