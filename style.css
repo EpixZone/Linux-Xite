@@ -71,7 +71,7 @@ main.expanded { position: fixed; inset: 0; z-index: 2; border: none; border-radi
 #expand { margin-right: -8px; }
 #expand[aria-pressed=true] { color: var(--mint); }
 #stop { color: #ffb6a6; border-color: #74473c; }
-#welcome {
+.splash {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -81,7 +81,7 @@ main.expanded { position: fixed; inset: 0; z-index: 2; border: none; border-radi
   background: radial-gradient(ellipse closest-side at 50% 44%, #10231fbb, transparent),
               radial-gradient(#36433f55 .8px, transparent .9px) center / 19px 19px;
 }
-#welcome img { margin-bottom: 14px; max-width: 100%; object-fit: contain; }
+.splash img { margin-bottom: 14px; max-width: 100%; object-fit: contain; }
 h2 { letter-spacing: -.04em; font-size: clamp(28px, 3vw, 36px); font-weight: 650; }
 #welcome p { color: var(--dim); margin: 9px auto 26px; line-height: 1.65; }
 #boot, #upgrade button {
@@ -93,6 +93,38 @@ h2 { letter-spacing: -.04em; font-size: clamp(28px, 3vw, 36px); font-weight: 650
 }
 #boot:hover:enabled, #upgrade button:hover { background: #a0fbc8; }
 #welcome small { max-width: 38ch; margin-top: 16px; color: #97a6a1; }
+#booting { padding-block: 20px 42px; }
+#boot-note { margin-top: 8px; color: var(--dim); }
+.boot-track {
+  margin-top: 24px;
+  width: min(240px, 78%);
+  height: 8px;
+  border-radius: 2px;
+  background: #253731;
+  overflow: hidden;
+  mask-image: repeating-linear-gradient(to right, black 0 8px, transparent 8px 10px);
+}
+.boot-track::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, #358360, var(--mint) 45% 55%, #358360);
+  transform: translateX(75%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .boot-track::before { animation: boot-scan 1.8s ease-in-out infinite alternate; }
+}
+@keyframes boot-scan {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}
+.boot-time { margin-top: 14px; font-size: 13px; color: var(--dim); }
+#elapsed { color: var(--mint); }
+.starting #status::before { background: #ffca64; box-shadow: 0 0 9px #ffca6455; }
+@media (min-width: 451px) {
+  .starting #remaining::after { content: " left"; }
+}
 #terminal { position: relative; min-height: 128px; overflow: hidden; cursor: text; }
 #terminal .xterm { position: absolute; inset: 0; padding: 16px 10px 12px 20px; }
 #terminal .xterm-viewport { background-color: var(--screen) !important; }
@@ -284,8 +316,8 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
   .caption, .tools { gap: 7px; font-size: 13px; }
   .tools button { padding: 6px; }
   #terminal .xterm { padding: 9px 0 8px 9px; }
-  #welcome { padding-inline: 8px; }
-  #welcome img { width: 215px; height: auto; }
+  .splash { padding-inline: 8px; }
+  .splash img { width: 215px; height: auto; }
 }
 @media (max-width: 450px) {
   #guide span, .caption svg, .expanded .caption { display: none; }
@@ -297,8 +329,11 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
 }
 @media (max-height: 620px) {
   header { min-height: 54px; }
-  #welcome { padding-block: 8px 16px; }
-  #welcome img { width: 172px; height: auto; margin-bottom: 2px; }
+  .splash, #booting { padding-block: 8px 16px; }
+  #boot-note { margin-top: 4px; }
+  .boot-track { margin-top: 14px; }
+  .boot-time { margin-top: 8px; }
+  .splash img { width: 172px; height: auto; margin-bottom: 2px; }
   #welcome p { margin: 6px 0 12px; }
   #welcome small { margin-top: 8px; }
   main:has(#terminal:not([hidden])) .specs { display: none; }
@@ -337,6 +372,7 @@ dialog pre { background: var(--screen); color: var(--mint); padding: 10px 14px; 
   .unit, .inactive-limit { width: 98px; }
 }
 @media (max-height: 420px) {
+  #booting img { display: none; }
   .settings-heading, .settings-actions { padding-block: 7px; }
   #settings-title { font-size: 19px; }
   #settings-note { display: none; }

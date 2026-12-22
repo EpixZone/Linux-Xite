@@ -6,7 +6,7 @@ with 32 MiB of guest RAM by default. The shell has root access inside this machi
 
 ## Start from EpixNet
 
-Linux.epix requires [EpixNet v0.7.1](https://github.com/EpixZone/EpixNet/releases/tag/v0.7.1)
+Linux.epix requires [EpixNet v0.7.3](https://github.com/EpixZone/EpixNet/releases/tag/v0.7.3)
 or later. On older versions, an [upgrade prompt](docs/upgrade.png) shows
 your installed version and disables boot. Reopen the Xite after upgrading.
 If the node can't report a version, Linux.epix shows the requirement
@@ -18,7 +18,9 @@ below the boot button and lets you try starting the session.
 2. Review the resource limits and wildcard network access. At the bottom
    of the prompt, choose **Allow once** for a single boot or
    **Allow and remember** to remember your permissions.
-3. Type `uname -sr` when the shell appears. Use `poweroff` to shut down.
+3. **Booting Linux…** shows the elapsed time while the guest starts.
+   You can choose **Stop** during startup.
+4. Type `uname -sr` when the shell appears. Use `poweroff` to shut down.
 
 After **Allow and remember**, clicking **Boot Linux** uses your saved grant
 and limits. EpixNet asks again for an expanded permission or expired grant.
@@ -71,7 +73,7 @@ uses a separate profile for local development.
 
 ## Build and run from source
 
-Use a Linux desktop with EpixNet v0.7.1 or later. If building from source,
+Use a Linux desktop with EpixNet v0.7.3 or later. If building from source,
 check that `epix-server --version` reports a compatible version.
 Keep the EpixNet checkout next to this project. Use the matching
 `epix-server` and `evx-worker` binaries from the same build.
@@ -246,10 +248,10 @@ EPIX_PING_HOST=one.one.one.one node tests/e2e.cjs "$bundle"
 ```
 
 To check the upgrade prompt against an older node, use the same signed
-bundle with the v0.7.0 server.
+bundle with the v0.7.2 server.
 
 ```sh
-EPIX_SERVER=/path/to/v0.7.0/epix-server EPIX_EXPECT_UPGRADE=1 node tests/e2e.cjs "$bundle"
+EPIX_SERVER=/path/to/v0.7.2/epix-server EPIX_EXPECT_UPGRADE=1 node tests/e2e.cjs "$bundle"
 ```
 
 Set `EPIX_SERVER` to test another server binary. Set `EVIDENCE` to a

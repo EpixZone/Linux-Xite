@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 
 const { legacy: address, hybrid } = require("./addresses.cjs");
 
-async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.1" }, owned = false, xite = address } = {}) {
+async function open(t, { wrapper = "http://localhost", content = wrapper, server = { version: "0.7.3" }, owned = false, xite = address } = {}) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -47,7 +47,7 @@ async function open(t, { wrapper = "http://localhost", content = wrapper, server
           window.preferences = params;
           return respond(null);
         case "evxInspect": return respond({ host: { terminal_options: true, terminal_resources: !window.legacy } });
-        case "evxResumeTerminal": return respond(null);
+        case "evxResumeTerminal": return respond(window.resume || null);
         case "evxRequest":
           booting = true;
           return respond(window.grant || { granted: false });
@@ -125,21 +125,21 @@ async function reconnect(page, frame, server) {
 }
 
 test("older EpixNet shows an upgrade dialog and blocks EVX until the node updates", async t => {
-  const { page, frame } = await open(t, { server: { version: "v0.7.0" } });
+  const { page, frame } = await open(t, { server: { version: "v0.7.2" } });
   const popup = frame.getByRole("dialog", { name: "EpixNet update required" });
   assert.ok(await popup.isVisible());
-  assert.match(await popup.innerText(), /won’t run on EpixNet v0\.7\.0\.\s+Upgrade to v0\.7\.1 or later/);
+  assert.match(await popup.innerText(), /won’t run on EpixNet v0\.7\.2\.\s+Upgrade to v0\.7\.3 or later/);
   await popup.getByRole("button", { name: "Close" }).click();
   assert.ok(await popup.isHidden());
-  assert.match(await frame.locator("#boot-hint").innerText(), /Upgrade to EpixNet v0\.7\.1/);
-  for (const version of ["0.6.12", "0.7.1-rc.1", "0.7.0"]) {
+  assert.match(await frame.locator("#boot-hint").innerText(), /Upgrade to EpixNet v0\.7\.3/);
+  for (const version of ["0.6.12", "0.7.0", "0.7.1", "0.7.2", "0.7.3-rc.1"]) {
     await reconnect(page, frame, { version });
     assert.ok(await popup.isHidden());
     assert.ok(await frame.locator("#boot").isDisabled());
     assert.ok(await frame.locator("#restart").isDisabled());
   }
   assert.ok(!await page.evaluate(() => calls.some(c => c.cmd.startsWith("evx"))));
-  await reconnect(page, frame, { version: "0.7.1" });
+  await reconnect(page, frame, { version: "0.7.3" });
   assert.ok(await frame.locator("#boot").isEnabled());
   await frame.locator("#boot").click();
   await frame.getByText(/Boot cancelled/).waitFor();
@@ -147,7 +147,7 @@ test("older EpixNet shows an upgrade dialog and blocks EVX until the node update
 
 test("newer releases and unknown versions never get a false upgrade popup", async t => {
   const { page, frame } = await open(t);
-  for (const version of ["v0.7.1", "0.7.1+build.35", "0.7.10", "0.10.0", "1.0.0"]) {
+  for (const version of ["v0.7.3", "0.7.3+build.35", "0.7.4", "0.7.10", "0.10.0", "1.0.0"]) {
     await reconnect(page, frame, { version });
     assert.ok(await frame.locator("#boot").isEnabled());
     assert.ok(await frame.locator("#upgrade").isHidden());
@@ -156,7 +156,7 @@ test("newer releases and unknown versions never get a false upgrade popup", asyn
   for (const server of [{}, { version: "dev" }, { error: "unavailable" }]) {
     await reconnect(page, frame, server);
     assert.ok(await frame.locator("#upgrade").isHidden());
-    assert.match(await frame.locator("#boot-hint").innerText(), /requires EpixNet v0\.7\.1/);
+    assert.match(await frame.locator("#boot-hint").innerText(), /requires EpixNet v0\.7\.3/);
     assert.ok(await frame.locator("#boot").isEnabled());
   }
 });
@@ -188,6 +188,78 @@ test("boot explains consent, handles denial and leaves cloning to the dashboard"
   assert.ok(calls.every(c => c.wrapper_nonce === "test"));
   assert.ok(!calls.some(c => c.cmd === "siteClone"));
   assert.ok(!calls.some(c => c.cmd === "evxTerminal" || c.cmd === "evxGrant"));
+});
+
+test("a quiet boot shows elapsed time until the terminal has output and takes focus", async t => {
+  const { page, frame, grant } = await open(t);
+  await grant();
+  await page.evaluate(() => { window.reply = { output: "\r\n" }; });
+  await frame.locator("#boot").click();
+  const splash = frame.locator("#booting");
+  await splash.waitFor();
+  assert.equal(await frame.locator("#status").innerText(), "Booting");
+  assert.ok(await frame.getByRole("heading", { name: "Booting Linux…" }).isVisible());
+  assert.ok(await frame.locator("#boot-note").isHidden());
+  assert.ok(await frame.locator("#stop").isEnabled());
+  assert.ok(await frame.locator("#settings").isDisabled());
+  assert.ok(await frame.locator("#keys").isHidden());
+  assert.equal(await frame.locator(".xterm").count(), 0);
+  await frame.locator("#elapsed").filter({ hasNotText: "0:00" }).waitFor({ timeout: 5000 });
+  assert.notEqual(await frame.locator("#remaining").innerText(), "5:00");
+
+  await page.evaluate(() => { window.reply = { output: "Linux.epix\r\nroot@linux:~# " }; });
+  await frame.locator(".xterm-rows").getByText(/root@linux/).first().waitFor();
+  await page.evaluate(() => { window.reply = null; });
+  assert.ok(await splash.isHidden());
+  assert.equal(await frame.locator("#status").innerText(), "Running");
+  await page.keyboard.type("uname");
+  await page.waitForFunction(() => calls.map(c => c.params?.input).join("") === "uname");
+});
+
+test("a slow unlimited boot remains visible and stoppable on small screens", async t => {
+  const { page, frame } = await open(t);
+  await page.setViewportSize({ width: 320, height: 500 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await frame.locator("#runtime").selectOption("infinite");
+  await page.evaluate(() => {
+    window.grant = { granted: true, terminal: "long", unlimited_runtime: true };
+    window.reply = { output: "" };
+  });
+  await frame.locator("#boot").click();
+  await frame.locator("#booting").waitFor();
+  assert.ok(await frame.locator("#remaining").isHidden());
+  assert.equal(await frame.locator(".boot-track").evaluate(e => getComputedStyle(e, "::before").animationName), "none");
+  await frame.locator("#elapsed").filter({ hasNotText: "0:00" }).waitFor({ timeout: 5000 });
+  await frame.locator("#expand").click();
+  assert.ok(await frame.locator("#boot-title").isVisible());
+  await frame.locator("#stop").click();
+  await frame.locator("#boot:enabled").waitFor();
+  assert.ok(await frame.locator("#booting").isHidden());
+  assert.equal(await frame.locator("#status").innerText(), "Stopped");
+  assert.equal(await page.evaluate(() => calls.filter(c => c.cmd === "evxTerminal" && c.params.stop).length), 1);
+});
+
+test("startup failure leaves an actionable error and a resumed terminal skips the boot screen", async t => {
+  const { page, frame, grant } = await open(t);
+  await grant();
+  await page.evaluate(() => { window.reply = { output: "" }; });
+  await frame.locator("#boot").click();
+  await frame.locator("#booting").waitFor();
+  await page.evaluate(() => { window.reply = { done: true, message: "Worker unavailable" }; });
+  await frame.getByText("Worker unavailable").waitFor();
+  assert.ok(await frame.locator("#booting").isHidden());
+  assert.ok(await frame.locator("#boot").isEnabled());
+
+  await page.evaluate(() => send({ cmd: "wrapperClosedWebsocket" }));
+  await frame.getByText("Offline", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.reply = { output: "" };
+    window.resume = { terminal: "restored", wall_seconds: 81, output: "previous output" };
+    send({ cmd: "wrapperOpenedWebsocket" });
+  });
+  await frame.locator(".xterm-rows").getByText("previous output").waitFor();
+  assert.ok(await frame.locator("#booting").isHidden());
+  assert.equal(await frame.locator("#status").innerText(), "Running");
 });
 
 test("terminal transfers ordered input, Ctrl+C, stop and a newly approved restart", async t => {
@@ -294,7 +366,7 @@ test("the resource dialog saves validated limits for next boot and never changes
   await frame.locator("#save-settings").click();
   assert.ok(await dialog.isHidden());
   await page.waitForFunction(() => window.preferences?.linuxSettings?.resources);
-  await reconnect(page, frame, { version: "0.7.1" });
+  await reconnect(page, frame, { version: "0.7.3" });
   assert.equal(await frame.locator("#ram-label").innerText(), "96 MiB RAM");
   assert.match(await frame.locator("#welcome-description").innerText(), /7 minutes/);
   assert.equal(await frame.locator("#storage").inputValue(), "persistent");
@@ -336,7 +408,7 @@ test("settings stay usable on narrow screens and require a compatible node", asy
   await page.setViewportSize({ width: 320, height: 500 });
   await frame.locator("#runtime").selectOption("infinite");
   await frame.locator("#storage").selectOption("persistent");
-  await reconnect(page, frame, { version: "0.7.1" });
+  await reconnect(page, frame, { version: "0.7.3" });
   await frame.locator("#settings").click();
   assert.ok(await frame.locator("#wall-seconds").isDisabled());
   assert.ok(await frame.locator("#storage-mib").isEnabled());
@@ -378,7 +450,7 @@ test("invalid drafts cannot leak into hidden limits or overwrite other Xite pref
   await page.evaluate(() => {
     window.preferences = { theme: "dark", linuxSettings: { resources: { "ram-mib": 999 } } };
   });
-  await reconnect(page, frame, { version: "0.7.1" });
+  await reconnect(page, frame, { version: "0.7.3" });
   await frame.locator("#settings").click();
   assert.equal(await frame.locator("#ram-mib").inputValue(), "32");
   await frame.locator("#wall-seconds").fill("");

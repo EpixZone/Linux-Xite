@@ -39,7 +39,7 @@
       </div>
     </div>
 
-    <section id="welcome" aria-labelledby="headline">
+    <section id="welcome" class="splash" aria-labelledby="headline">
       <img src="penguin.svg" alt="" width="258" height="138">
       <h2 id="headline">Linux on EpixNet</h2>
       <p id="welcome-description"><span id="runtime-description">Boot a BusyBox shell for up to 5 minutes.</span><br>
@@ -49,6 +49,13 @@
         <span id="boot-label">Boot Linux</span>
       </button>
       <small id="boot-hint">Waiting for EpixNet to connect…</small>
+    </section>
+    <section id="booting" class="splash" aria-labelledby="boot-title" hidden>
+      <img src="penguin.svg" alt="" width="258" height="138">
+      <h2 id="boot-title"></h2>
+      <p id="boot-note" hidden>Still waiting for the Linux console.</p>
+      <div class="boot-track" aria-hidden="true"></div>
+      <div class="boot-time mono" role="timer">Elapsed <span id="elapsed">0:00</span></div>
     </section>
     <div id="terminal" hidden></div>
     <div id="keys" aria-label="Terminal shortcuts" hidden>

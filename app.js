@@ -3,7 +3,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const main = document.querySelector("main");
-  const minimumVersion = "0.7.1";
+  const minimumVersion = "0.7.3";
   let command, session, terminal, awaitingApproval = false;
   let upgradeRequired = false;
   let reconnectPending = false;
@@ -162,17 +162,30 @@
     el("runtime").disabled = el("storage").disabled = el("settings").disabled = busy || reconnectPending;
     el("settings").title = session ? "Stop Linux to change resource settings" : "Resource settings";
     if (settings.open && el("settings").disabled) settings.close();
-    el("boot-label").textContent = reconnectPending ? "Reconnect" : "Boot Linux";
-    el("restart").textContent = reconnectPending ? "Reconnect" : "Boot again";
+    let action = reconnectPending ? "Reconnect" : "";
+    if (awaitingApproval) action = reconnectPending ? "Reconnecting…" : "Starting…";
+    el("boot-label").textContent = action || "Boot Linux";
+    el("restart").textContent = action || "Boot again";
     el("copy").disabled = !command;
-    el("stop").hidden = el("keys").hidden = !session;
+    el("stop").hidden = !session;
+    el("keys").hidden = !session || !terminal;
     el("remaining").hidden = !session || session.unlimited;
     el("stop").disabled = Boolean(session?.stopping);
-    el("welcome").hidden = Boolean(terminal);
+    el("welcome").hidden = Boolean(session || terminal);
+    const starting = Boolean(session && !terminal);
+    el("booting").hidden = !starting;
+    main.classList.toggle("starting", starting);
+    if (starting) {
+      el("boot-title").textContent = session.stopping ? "Stopping Linux…" : "Booting Linux…";
+      if (session.stopping) el("boot-note").hidden = true;
+    }
     el("terminal").hidden = !terminal;
     el("restart").hidden = !terminal || Boolean(session);
     main.classList.toggle("live", Boolean(session));
-    if (!session) {
+    if (session) {
+      const status = starting ? "Booting" : "Running";
+      el("status").textContent = session.stopping ? "Stopping" : status;
+    } else {
       let status = reconnectPending ? "Ready to reconnect" : "Stopped";
       if (awaitingApproval) status = "Review in EpixNet";
       if (upgradeRequired) status = "Update required";
@@ -182,7 +195,6 @@
   }
 
   function openTerminal() {
-    terminal?.dispose();
     terminal = new Terminal({
       fontFamily: 'ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace',
       fontSize: innerWidth < 600 ? 13 : 15,
@@ -247,10 +259,7 @@
         current.input = current.input.slice(input.length);
         const reply = await command("evxTerminal", { terminal: current.id, input, stop: false });
         if (session !== current || current.stopping) return;
-        if (reply.output) {
-          terminal.write(reply.output);
-          el("status").textContent = "Running";
-        }
+        if (reply.output) showOutput(reply.output);
         if (reply.done) {
           finish(reply.message || "Session ended.");
           return;
@@ -263,6 +272,17 @@
     }
   }
 
+  // The quiet guest can spend a long time loading before writing to ttyS0.
+  // Wait for real console text so an empty cursor never looks like a prompt.
+  function showOutput(output) {
+    if (!terminal) {
+      if (!output.trim()) return;
+      openTerminal();
+      if (session.unlimited) clearInterval(session.clock);
+    }
+    terminal.write(output);
+  }
+
   function handleResume(info) {
     reconnectPending = info?.running === true;
     if (info?.terminal) {
@@ -273,26 +293,36 @@
     return reconnectPending;
   }
 
+  function clockText(seconds) {
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  }
+
   function attach(info) {
     reconnectPending = false;
+    terminal?.dispose();
+    terminal = null;
     const unlimited = info.unlimited_runtime === true;
     session = { id: info.terminal, input: "", stopping: false, unlimited };
     el("runtime").value = unlimited ? "infinite" : "timed";
     el("storage").value = info.persistent_storage === true ? "persistent" : "temporary";
     updateSessionDescription(info);
-    if (!unlimited) {
-      const end = performance.now() + info.wall_seconds * 1000;
-      const tick = () => {
-        const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
-        el("remaining").textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    const start = performance.now();
+    const tick = () => {
+      const elapsed = (performance.now() - start) / 1000;
+      if (!terminal) {
+        el("elapsed").textContent = clockText(Math.floor(elapsed));
+        el("boot-note").hidden = elapsed < 60 || session.stopping;
+      }
+      if (!unlimited) {
+        const left = Math.max(0, Math.ceil(info.wall_seconds - elapsed));
+        el("remaining").textContent = clockText(left);
         el("remaining").classList.toggle("ending", left < 30);
-      };
-      tick();
-      session.clock = setInterval(tick, 1000);
-    }
-    el("status").textContent = info.output ? "Running" : "Booting";
-    openTerminal();
-    if (info.output) terminal.write(info.output);
+      }
+    };
+    tick();
+    session.clock = setInterval(tick, 1000);
+    if (info.output) showOutput(info.output);
+    controls();
     void poll(session);
   }
 
@@ -362,7 +392,6 @@
     const current = session;
     current.stopping = true;
     controls();
-    el("status").textContent = "Stopping";
     try {
       const reply = await command("evxTerminal", { terminal: current.id, input: "", stop: true });
       if (session === current) finish(reply.message || "Session stopped.");

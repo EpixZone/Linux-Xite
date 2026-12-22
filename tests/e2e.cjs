@@ -139,7 +139,8 @@ async function boot(node, choice, increases = []) {
       return;
     }
   }
-  await frame.getByText("Running", {exact:true}).waitFor({timeout:30000});
+  // On a cold start EVX can take over a minute to deliver the first console text.
+  await frame.getByText("Running", {exact:true}).waitFor({timeout:120000});
   await frame.locator(".xterm-rows").getByText(/root@linux/).first().waitFor({timeout:30000});
   if (choice === "saved") {
     assert.equal(await page.locator(".button-choice-start:visible, .button-choice-enable:visible").count(), 0);
@@ -355,12 +356,12 @@ async function run() {
   if (expectUpgrade) {
     const client = await start("client", [bundle]);
     const popup = client.frame.getByRole("dialog", { name: "EpixNet update required" });
-    assert.match(await popup.innerText(), /Upgrade to v0\.7\.1 or later/);
+    assert.match(await popup.innerText(), /Upgrade to v0\.7\.3 or later/);
     await shot(client, "upgrade");
     await popup.getByRole("button", { name: "Close" }).click();
     assert.ok(await popup.isHidden());
     assert.ok(await client.frame.locator("#boot").isDisabled());
-    assert.match(await client.frame.locator("#boot-hint").innerText(), /EpixNet v0\.7\.1/);
+    assert.match(await client.frame.locator("#boot-hint").innerText(), /EpixNet v0\.7\.3/);
     console.log("PASS. An older EpixNet node shows the upgrade prompt and keeps Linux stopped.");
     return;
   }
